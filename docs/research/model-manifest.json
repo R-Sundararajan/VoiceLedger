@@ -1,0 +1,21 @@
+{
+  "observed_date": "2026-11-29",
+  "source": "https://huggingface.co/api/models/{model_id}",
+  "method": "Public metadata only; no weight downloads, gated acceptance or authenticated requests",
+  "revision_semantics": "Observed upstream repository commit, not an evaluated/installed artifact; quantized files require their own revision and checksum",
+  "models": [
+    {"id":"Systran/faster-whisper-small","revision":"536b0662742c02347bc0e980a01041f333bce120","license":"mit","gated":false,"parameters":null,"role":"optional local ASR candidate"},
+    {"id":"Qwen/Qwen3-4B","revision":"1cfa9a7208912126459214e8b04321603b3df60c","license":"apache-2.0","gated":false,"parameters":4022468096,"role":"optional local interpreter upstream; Q4 artifact not selected"},
+    {"id":"ai4bharat/indic-conformer-600m-multilingual","revision":"2a77d305038dfc502fd9464e7d028b90381976cb","license":"mit","gated":"auto","parameters":null,"role":"researched ASR alternative"},
+    {"id":"ai4bharat/indic-parler-tts","revision":"660bc53c64ae83150613264111708a0465211237","license":"apache-2.0","gated":"auto","parameters":937803241,"role":"researched TTS alternative"},
+    {"id":"google/gemma-3-4b-it","revision":"093f9f388b31de276ce2de164bdc2081324b9767","license":"gemma","gated":"manual","parameters":4300079472,"role":"researched interpreter alternative"},
+    {"id":"bodhan-ai/indic-transcribe-core","revision":"e083ab7dfeeddcb5c0b4a2d7df53f53e7b0f1537","license":"other","gated":"auto","parameters":1222553584,"role":"newer researched ASR; custom terms require review"},
+    {"id":"bodhan-ai/indic-speak","revision":"76e0814f189321efe550011850cd288dae366aad","license":"other","gated":"auto","parameters":3300928512,"role":"newer researched TTS; custom terms require review"}
+  ],
+  "proposed_cloud_models": [
+    {"provider":"sarvam","id":"saaras:v4","immutable_revision":null,"status":"documented, not called"},
+    {"provider":"sarvam","id":"sarvam-105b-conversations","immutable_revision":null,"status":"documented, not called"},
+    {"provider":"sarvam","id":"bulbul:v3","immutable_revision":null,"status":"documented, not called"}
+  ],
+  "redistribution": "Metadata licenses do not replace full terms. Do not redistribute gated/custom models, third-party voices or a quantization without verifying the exact artifact's terms and required notices. Cloud output rights do not grant weight rights."
+}
