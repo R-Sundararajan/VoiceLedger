@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import threading
 from fastapi import FastAPI, Request, HTTPException
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from .config import flag
@@ -15,6 +14,7 @@ from .providers.downloads import initialize, MANIFEST
 from .schemas import INTERPRETER_SYSTEM, Proposal
 from .providers.structured import parse_local_proposal
 from .speech_text import speech_text
+from .streams import ManagedStream
 
 
 class Engine:
@@ -202,7 +202,7 @@ class Engine:
             finally:
                 self.release()
 
-    def speech(self, text, language):
+    def speech(self, text, language, cancelled=None):
         import numpy as np
         import torch
         from snac import SNAC
@@ -210,6 +210,8 @@ class Engine:
         text = speech_text(text, language)
         with self.lock:
             try:
+                if cancelled is not None and cancelled.is_set():
+                    return
                 torch.set_num_threads(self.threads)
                 model = self.llama("tts")
                 if "snac" not in self.models:
@@ -269,6 +271,8 @@ class Engine:
                         prompt, temp=0.65, top_p=0.9, top_k=40, repeat_penalty=1.1
                     )
                 ):
+                    if cancelled is not None and cancelled.is_set():
+                        return
                     if generated >= min(3000, 4096 - len(prompt) - 16):
                         raise ValueError(
                             "Speech exceeded its bounded output; shorten the response"
@@ -369,8 +373,10 @@ def speech(body: SpeechInput):
     engine.require()
     if body.language not in ("ta-IN", "en-IN", "hi-IN"):
         raise HTTPException(422, "Unsupported language")
-    return StreamingResponse(
-        engine.speech(body.text, body.language),
+    cancelled = threading.Event()
+    return ManagedStream(
+        engine.speech(body.text, body.language, cancelled),
+        on_close=cancelled.set,
         media_type="application/octet-stream",
         headers={"X-Audio-Sample-Rate": "24000"},
     )

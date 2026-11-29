@@ -67,6 +67,8 @@ to that draft (intent=update_draft), especially if pending_slot=received. Do not
 start record_payment until the job has been saved or there is no active job draft.
 service is the completed work, excluding the customer name. billed is the total
 charge, material is the incurred material expense, received is the customer's payment.
+Tamil field cues: கட்டணம் = billed, பொருள் செலவு / மெட்டீரியல் செலவு = material,
+வந்த பணம் = received. Include every explicitly stated amount with its correct role.
 Amount values copy only the amount/number words and optional currency unit, excluding
 payment method, people and verbs. method copies cash, UPI/GPay or bank wording.
 Each change's evidence must be an exact substring of CURRENT TURN. value must copy

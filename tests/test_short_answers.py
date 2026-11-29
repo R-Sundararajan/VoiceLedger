@@ -1,4 +1,5 @@
-from backend.app.short_answers import interpret_short_answer
+from backend.app.short_answers import interpret_short_answer, complete_explicit_amounts
+from backend.app.schemas import Proposal
 
 
 def context(**data):
@@ -80,3 +81,20 @@ def test_known_customer_receipt_and_questions_are_distinct():
         "Asha material cost 275 cash paid",
     ):
         assert interpret_short_answer(text, outstanding) is None
+
+
+def test_explicit_labelled_amount_cannot_be_lost_or_override_a_correction():
+    empty = Proposal(intent="new_job", changes=[])
+    result = complete_explicit_amounts(
+        empty, "லலிதா வீட்டில் வேலை. கட்டணம் 970 ரூபாய். பொருள் செலவு 165 ரூபாய்."
+    )
+    assert [(c.field, c.value) for c in result.changes] == [
+        ("billed", "970"),
+        ("material", "165"),
+    ]
+    assert complete_explicit_amounts(empty, "Bill 2.350 rupees").changes == []
+    assert (
+        complete_explicit_amounts(empty, "Material cost 400, sorry 450").changes == []
+    )
+    query = Proposal(intent="query_dues", changes=[])
+    assert complete_explicit_amounts(query, "bill 970").changes == []

@@ -309,12 +309,16 @@ def test_duplicate_customer_name_requires_selection(ledger):
                     name="Asha",
                     normalized_name="asha",
                 )
-                for _ in range(2)
+                for _ in range(3)
             ]
         )
     result = draft_job(ledger, name="Asha")
     assert result["draft"]["state"] == "clarifying"
-    assert len(result["draft"]["data"]["choices"]) == 2
+    assert len(result["draft"]["data"]["choices"]) == 3
+    selected = result["draft"]["data"]["choices"][2]["id"]
+    result = turn(ledger, "3", "select", [("choice", "3")])
+    assert result["draft"]["data"]["customer_id"] == selected
+    assert result["draft"]["state"] == "awaiting_confirmation"
     assert count(ledger, Invoice) == 0
 
 

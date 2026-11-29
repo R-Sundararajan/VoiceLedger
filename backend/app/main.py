@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import select, delete
@@ -23,8 +23,9 @@ from .domain import DomainError, Ledger
 from .models import AuthSession, Draft, Operation, Turn
 from .providers.client import Providers, ProviderError
 from .schemas import ConfirmRequest, TurnRequest, LoginRequest
-from .short_answers import interpret_short_answer
+from .short_answers import interpret_short_answer, complete_explicit_amounts
 from .http_limits import BoundedJSON
+from .streams import ManagedStream
 
 
 def create_app(settings=None, providers=None):
@@ -150,6 +151,7 @@ def create_app(settings=None, providers=None):
         proposal = interpret_short_answer(
             body.text, context
         ) or await inference.interpret(body.text, context, body.language)
+        proposal = complete_explicit_amounts(proposal, body.text)
         result = await run_in_threadpool(
             ledger.apply, owner.business_id, owner.id, body, proposal
         )
@@ -362,7 +364,7 @@ def create_app(settings=None, providers=None):
                 404,
             )
         rate_limit(owner)
-        return StreamingResponse(
+        return ManagedStream(
             inference.speech(message[1], message[2]),
             media_type="application/octet-stream",
             headers={"X-Audio-Sample-Rate": "24000", "X-Audio-Encoding": "pcm_s16le"},

@@ -169,6 +169,13 @@ def money(text: str) -> int:
     else:
         tokens = value.replace("-", " ").split()
         tokens = [t for t in tokens if t not in ("and", "only", "மட்டும்")]
+        if any(
+            0 <= ONES.get(left, 100) < 10 and 0 <= ONES.get(right, 100) < 10
+            for left, right in zip(tokens, tokens[1:])
+        ):
+            raise InvalidFact(
+                "Please clarify the whole amount rather than separate digits."
+            )
         total = current = 0
         if not tokens:
             raise InvalidFact("Please say the amount again.")

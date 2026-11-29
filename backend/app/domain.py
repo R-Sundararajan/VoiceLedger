@@ -404,7 +404,15 @@ class Ledger:
                         data["method"] = method
                 self.validate_values(data)
                 question = (
-                    errors[0]
+                    (
+                        "தொகை தெளிவாக இல்லை. ரூபாயையும் பைசாவையும் தனியாக மீண்டும் சொல்லுங்கள்."
+                        if language == "ta-IN"
+                        and any(
+                            word in errors[0].lower()
+                            for word in ("amount", "rupee", "paise", "decimal")
+                        )
+                        else errors[0]
+                    )
                     if errors
                     else self.next_question(session, business, data, language)
                 )
@@ -470,8 +478,12 @@ class Ledger:
                 "two": 1,
                 "2": 1,
                 "இரண்டாவது": 1,
+                "third": 2,
+                "மூன்றாவது": 2,
             }.get(words)
-            if index is None or index >= len(choices):
+            if words.isdecimal():
+                index = int(words) - 1
+            if index is None or index < 0 or index >= len(choices):
                 raise InvalidFact("Please choose a displayed number.")
             selected = choices[index]
             data[
