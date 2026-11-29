@@ -494,7 +494,7 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell${shown ? " has-card" : ""}`}>
       <aside className="sidebar">
         <a className="brand" href="/">
           <span className="brand-mark">

@@ -1454,3 +1454,43 @@ h1 {
     transition: none !important;
   }
 }
+@media (max-width: 720px) {
+  .has-card .page-heading {
+    padding: 18px 0 16px;
+  }
+  .has-card .page-heading .eyebrow,
+  .has-card .page-heading > p,
+  .has-card .gentle-note,
+  .has-card .orbit-spark {
+    display: none;
+  }
+  .has-card .page-heading h1 {
+    font-size: 26px;
+  }
+  .has-card .voice-orbit {
+    width: 90px;
+    height: 90px;
+    margin: 18px auto 8px;
+  }
+  .has-card .mic-button {
+    width: 56px;
+    height: 56px;
+  }
+  .has-card .orbit-two {
+    inset: 16px;
+  }
+  .has-card .voice-panel h2 {
+    font-size: 18px;
+  }
+  .has-card .voice-description {
+    margin: 6px auto;
+    font-size: 10px;
+  }
+  .has-card .waveform {
+    height: 20px;
+    margin: 12px auto;
+  }
+  .has-card .voice-footer {
+    height: 36px;
+  }
+}
