@@ -1,0 +1,11 @@
+{
+  "stt": {"repo":"mobiuslabsgmbh/faster-whisper-large-v3-turbo","revision":"0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf","license":"MIT","files":[
+    {"name":"model.bin","bytes":1617884929,"sha256":"e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"},
+    {"name":"config.json"},{"name":"preprocessor_config.json"},{"name":"tokenizer.json"},{"name":"vocabulary.json"}]},
+  "nlu": {"repo":"unsloth/Qwen3-4B-Instruct-2507-GGUF","revision":"a06e946bb6b655725eafa393f4a9745d460374c9","license":"Apache-2.0","files":[
+    {"name":"Qwen3-4B-Instruct-2507-Q4_K_M.gguf","bytes":2497281120,"sha256":"3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597"}]},
+  "tts": {"repo":"mradermacher/svara-tts-v1-GGUF","revision":"97a29a804ce4e369efa7a16bb4cf9e309300aa3e","license":"Apache-2.0","files":[
+    {"name":"svara-tts-v1.Q4_K_M.gguf","bytes":2092568928,"sha256":"1326a7ea31dc44ac85bcd3726405d715b72619496e23d5d031a1de6ff2a6a496"}]},
+  "snac": {"repo":"hubertsiuzdak/snac_24khz","revision":"d73ad176a12188fcf4f360ba3bf2c2fbbe8f58ec","license":"MIT","files":[
+    {"name":"config.json"},{"name":"pytorch_model.bin","bytes":79488254,"sha256":"4b8164cc6606bfa627f1a784734c1e539891518f1191ed9194fe1e3b9b4bff40"}]}
+}
