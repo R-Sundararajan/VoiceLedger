@@ -1,0 +1,19 @@
+# Opt-in CUDA build. Requires a compatible NVIDIA driver and container GPU support.
+services:
+  inference:
+    image: voiceledger-inference:cuda
+    build:
+      args:
+        INFERENCE_BASE: pytorch/pytorch:2.6.0-cuda12.4-cudnn9-devel
+        CMAKE_ARGS: -DGGML_CUDA=ON
+        TORCH_INDEX_URL: https://download.pytorch.org/whl/cu124
+        LLAMA_BINARY: "0"
+    environment:
+      INFERENCE_DEVICE: cuda
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

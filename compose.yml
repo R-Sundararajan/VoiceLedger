@@ -1,0 +1,57 @@
+services:
+  app:
+    build:
+      context: .
+      target: app
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+    environment:
+      APP_MODE: ${APP_MODE:-local}
+      OWNER_ACCESS_TOKEN: ${OWNER_ACCESS_TOKEN:-}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      LOCAL_PROXY_NETWORK: ${LOCAL_PROXY_NETWORK:-172.16.0.0/12}
+      DATABASE_PATH: /data/voiceledger.sqlite3
+      INFERENCE_URL: ${INFERENCE_URL:-http://inference:8001}
+      DEFAULT_LANGUAGE: ${DEFAULT_LANGUAGE:-ta-IN}
+      STT_PROVIDER: ${STT_PROVIDER:-local}
+      NLU_PROVIDER: ${NLU_PROVIDER:-local}
+      TTS_PROVIDER: ${TTS_PROVIDER:-local}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_STT_MODEL: ${SARVAM_STT_MODEL:-saaras:v4}
+      SARVAM_STT_MODE: ${SARVAM_STT_MODE:-codemix}
+      SARVAM_NLU_MODEL: ${SARVAM_NLU_MODEL:-sarvam-105b-conversations}
+      SARVAM_TTS_MODEL: ${SARVAM_TTS_MODEL:-bulbul:v3}
+      SARVAM_TTS_SPEAKER: ${SARVAM_TTS_SPEAKER:-shubh}
+      PROVIDER_TIMEOUT_SECONDS: ${PROVIDER_TIMEOUT_SECONDS:-180}
+      MAX_AUDIO_SECONDS: ${MAX_AUDIO_SECONDS:-20}
+      VAD_SILENCE_MS: ${VAD_SILENCE_MS:-800}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-12}
+    volumes:
+      - ledger-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready')"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+  inference:
+    build:
+      context: .
+      target: inference
+    environment:
+      MODEL_CACHE: /models
+      AUTO_INITIALIZE_MODELS: ${AUTO_INITIALIZE_MODELS:-true}
+      INFERENCE_DEVICE: ${INFERENCE_DEVICE:-cpu}
+      INFERENCE_THREADS: ${INFERENCE_THREADS:-4}
+      KEEP_MODELS_LOADED: ${KEEP_MODELS_LOADED:-auto}
+    volumes:
+      - model-cache:/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/status')"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+volumes:
+  ledger-data:
+  model-cache:

@@ -62,6 +62,7 @@ node_modules/
 dist/
 build/
 .vite/
+*.tsbuildinfo
 
 # Generated output
 /artifacts/

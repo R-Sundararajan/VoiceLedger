@@ -1,0 +1,15 @@
+.git
+.local
+.venv
+workflow.md
+.env
+.env.*
+!.env.example
+**/node_modules
+**/dist
+**/__pycache__
+.pytest_cache
+tests
+*.wav
+*.gguf
+*.sqlite3*
