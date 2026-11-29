@@ -1,3 +1,7 @@
+# Private engineering context
+/workflow.md
+/.local/
+
 # Environment and credentials
 .env
 .env.*
@@ -59,7 +63,7 @@ dist/
 build/
 .vite/
 
-# Generated output (curated docs/benchmarks results remain tracked)
+# Generated output
 /artifacts/
 /coverage/
 .coverage
