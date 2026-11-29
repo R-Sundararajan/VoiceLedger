@@ -1,6 +1,6 @@
 # Current project status
 
-Last updated: 29 November 2026 (Asia/Kolkata). Current milestone: **M0 — Phase 0 research and repository foundation**. Phase 1 is pending owner review/authorization.
+Last updated: 29 November 2026 (Asia/Kolkata). Current milestone: **M0 complete — Phase 0 research and repository foundation delivered**. Phase 1 is pending owner review/authorization.
 
 ## Completed foundation
 
@@ -10,7 +10,7 @@ Last updated: 29 November 2026 (Asia/Kolkata). Current milestone: **M0 — Phase
 - Researched competitors and inspected selected VoiceKhata/BolKhata source paths at recorded commits. Reviewed official voice/model/browser/database/Docker sources; documented license/access gates and evidence limitations.
 - Created requirements, proposed architecture/contracts, compatibility/weighted feasibility, milestone plan, evaluation strategy, ADRs, durable agent instructions, contribution guidance and provisional safe configuration.
 - Added and ran a disposable standard-library feasibility probe: **15/15 checks passed**, including two-connection duplicate-confirmation contention. Recorded model metadata/revisions without downloading weights.
-- Validated all 38 local documentation links, required files, six ADRs, JSON syntax, Markdown fences and secret/model/audio ignore rules. Final staged diff/secret checks and Git push are recorded below after execution.
+- Validated local documentation links, required files, six ADRs, JSON syntax, Markdown fences and secret/model/audio ignore rules. The 24-file staged foundation passed whitespace and common credential-pattern checks; all secret fields in `.env.example` are empty.
 
 ## Verified functionality versus planned behavior
 
@@ -42,7 +42,11 @@ Accepted constraints: no financial writes before current explicit confirmation; 
 
 ## Git and validation handoff
 
-Local branch: `main`; origin: `https://github.com/R-Sundararajan/VoiceLedger.git`. Initial remote was empty. No existing user work was altered. Final commit/push and documentation checks will be recorded after they actually occur; use `git status --short --branch` and `git log -3 --oneline` for the current authoritative state.
+Local branch: `main`, tracking `origin/main`; origin: `https://github.com/R-Sundararajan/VoiceLedger.git`. Initial remote was public and empty. No existing user work was altered.
+
+Foundation commit **`fb43667`** (`docs: establish Phase 0 architecture and repository foundation`) was pushed successfully without force. A subsequent remote-ref check matched its full SHA and the working tree was clean. This final handoff update is a separate documentation commit; use `git status --short --branch` and `git log -3 --oneline` for the current head. Git's normal sandbox could not create `.git/index.lock`; authorized elevated Git operations succeeded. No authentication/permission blocker remains for this push.
+
+Validation: 15/15 feasibility checks; all required files/six ADRs present; local links and both JSON records parse; example environment file stays trackable while real environment files, credentials, models, databases and audio are ignored. No application/container/browser/AI tests are claimed. Detailed measured output is in [phase0-probe.json](benchmarks/phase0-probe.json).
 
 ## Next recommended action
 
