@@ -49,7 +49,13 @@ def create_app(settings=None, providers=None):
         yield
         db.engine.dispose()
 
-    app = FastAPI(title="VoiceLedger", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(
+        title="VoiceLedger",
+        version="1.0.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+    )
     app.add_middleware(BoundedJSON)
     app.state.db, app.state.ledger = db, ledger
 

@@ -1,6 +1,6 @@
 # Application API
 
-FastAPI serves interactive OpenAPI documentation at `/docs`. Browser requests use an HttpOnly session cookie. Mutations additionally require a matching `Origin` and `X-CSRF-Token` returned by bootstrap/login. Business identity is server-controlled; no request accepts an owner/business override.
+The machine-readable OpenAPI schema is available at `/openapi.json`; the endpoint guide below needs no external scripts. Browser requests use an HttpOnly session cookie. Mutations additionally require a matching `Origin` and `X-CSRF-Token` returned by bootstrap/login. Business identity is server-controlled; no request accepts an owner/business override.
 
 | Endpoint | Behavior |
 | --- | --- |
