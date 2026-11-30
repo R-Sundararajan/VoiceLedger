@@ -937,13 +937,21 @@ export default function App() {
                         : readyToConfirm
                           ? "Check the details before you save."
                           : missingVoiceKey
-                            ? "Voice AI unavailable. API key not set. Use Type instead to enter job details."
+                            ? `Voice AI unavailable. API key not set. ${
+                                !boot?.authenticated
+                                  ? "Sign in to record a job."
+                                  : showText
+                                    ? "Enter your job details below."
+                                    : "Choose Type instead to enter job details."
+                              }`
                             : "Say who you worked for, what you did and what they paid."}
                     </p>
                   </div>
                   <div className="console-foot">
                     <button
-                      disabled={mutation.current || !!attempt}
+                      disabled={
+                        mutation.current || !!attempt || !boot?.authenticated
+                      }
                       aria-expanded={showText}
                       onClick={() => {
                         stop();
@@ -1166,7 +1174,9 @@ export default function App() {
                     <small>
                       {boot?.authenticated
                         ? count + " " + unit
-                        : "Loading ledger"}
+                        : boot?.login_required
+                          ? "Sign in to view"
+                          : "Loading ledger"}
                     </small>
                   </span>
                   <ArrowRight size={19} />
