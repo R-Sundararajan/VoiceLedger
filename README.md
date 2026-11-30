@@ -85,3 +85,14 @@ Raw microphone recordings are not retained. Financial facts persist in the datab
 Use Python 3.11 and Node 24. Install `backend/requirements-dev.txt`, then run `python -m pytest tests -q`. In `frontend/`, run `npm ci`, `npm test` and `npm run build`. Run the API with `python -m uvicorn backend.app.main:app`; the native inference entry point is `backend.app.inference:app` and additionally requires `backend/requirements-inference.txt` plus a compatible PyTorch installation. Docker is the reproducible default.
 
 Third-party models and runtimes retain their licenses and attribution requirements. **Built with Llama.** See [acknowledgements](THIRD_PARTY.md), the [pinned model manifest](backend/app/providers/model_files.json) and [contribution guidance](CONTRIBUTING.md).
+
+## What to say
+
+Select your **voice input language**, tap the microphone and wait for **Listening**. Describe the customer, work, bill and money received. Pause to finish or tap the microphone again. **More voice commands** shows examples in the selected language.
+
+- Start a job with “I repaired Meena’s fan. The bill was 500 rupees. She paid 200 in cash.”
+- Correct the current job with “The bill is 600.”
+- On a specific invoice, choose **Record payment** and say “I received 300 in cash.”
+- Say “Repeat that” to review a draft, “Confirm and save” after checking the summary, or “Cancel it” to discard the draft.
+
+Voice input choices include English, Hindi, Tamil, Telugu, Bengali, Marathi, Gujarati, Kannada, Malayalam, Punjabi and Urdu. Questions and spoken summaries are in Tamil for Tamil input and English for the other choices. Recognition of accents, names and amounts varies. Check the transcript and use **Edit details** when necessary. The ledger can still take voice input while speech playback is unavailable if recognition and interpretation are ready.

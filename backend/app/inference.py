@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request, HTTPException
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from .config import flag
+from .voice_languages import InputLanguage
 from .providers.downloads import initialize, MANIFEST
 from .schemas import INTERPRETER_SYSTEM, Proposal
 from .providers.structured import parse_local_proposal
@@ -78,16 +79,22 @@ class Engine:
             self.status["message"] = (
                 "Model initialization failed. Check network, free storage and inference logs, then restart to retry."
             )
+            for role in self.status["roles"].values():
+                if role["state"] != "ready":
+                    role["state"] = "error"
         finally:
             self.initialization_lock.release()
 
     def report(self, role, state, filename, percent):
+        # Playback needs both the voice weights and codec. Downloads run in manifest order.
+        if role == "tts" and state == "ready":
+            state, filename, percent = "initializing", "Preparing audio codec", 0
         if role == "snac":
             role = "tts"
         self.status["roles"][role].update(state=state, file=filename, percent=percent)
 
-    def require(self):
-        if self.status["state"] != "ready":
+    def require(self, role):
+        if self.status["roles"][role]["state"] != "ready":
             raise HTTPException(503, "Local models are initializing or unavailable.")
 
     def release(self):
@@ -318,7 +325,7 @@ app = FastAPI(title="VoiceLedger local inference", lifespan=lifespan)
 class InterpretationInput(BaseModel):
     text: str = Field(max_length=2000)
     context: dict
-    language: str
+    language: InputLanguage
 
 
 class SpeechInput(BaseModel):
@@ -332,14 +339,13 @@ def status():
 
 
 @app.post("/transcribe")
-async def transcribe(request: Request, language: str = "ta-IN"):
-    engine.require()
+async def transcribe(request: Request, language: InputLanguage = "ta-IN"):
+    engine.require("stt")
     raw = await request.body()
     if (
         len(raw) < 3200
         or len(raw) > 16000 * 2 * 60
         or len(raw) % 2
-        or language not in ("ta-IN", "en-IN", "hi-IN")
     ):
         raise HTTPException(422, "Expected bounded 16 kHz mono signed-16-bit PCM.")
     try:
@@ -354,7 +360,7 @@ async def transcribe(request: Request, language: str = "ta-IN"):
 
 @app.post("/interpret")
 async def interpret(body: InterpretationInput):
-    engine.require()
+    engine.require("nlu")
     try:
         return await run_in_threadpool(engine.interpret, body.model_dump())
     except (ValueError, KeyError):
@@ -370,7 +376,7 @@ async def interpret(body: InterpretationInput):
 
 @app.post("/speech")
 def speech(body: SpeechInput):
-    engine.require()
+    engine.require("tts")
     if body.language not in ("ta-IN", "en-IN", "hi-IN"):
         raise HTTPException(422, "Unsupported language")
     cancelled = threading.Event()

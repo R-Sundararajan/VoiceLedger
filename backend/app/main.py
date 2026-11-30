@@ -26,6 +26,7 @@ from .schemas import ConfirmRequest, TurnRequest, LoginRequest, ManualRequest, D
 from .short_answers import interpret_short_answer, complete_explicit_amounts
 from .http_limits import BoundedJSON
 from .streams import ManagedStream
+from .voice_languages import InputLanguage, language_options, reply_language
 
 
 def create_app(settings=None, providers=None):
@@ -140,7 +141,7 @@ def create_app(settings=None, providers=None):
         messages[speech_id] = (
             owner.id,
             result["response_text"],
-            result["language"],
+            reply_language(result["language"]),
             now,
         )
         return {**result, "speech_id": speech_id}
@@ -155,7 +156,7 @@ def create_app(settings=None, providers=None):
         context = await run_in_threadpool(ledger.context, owner.business_id, owner.id, body)
         # No write occurs until a validated proposal reaches the deterministic engine.
         proposal = interpret_short_answer(
-            body.text, context
+            body.text, context, body.language
         ) or await inference.interpret(body.text, context, body.language)
         proposal = complete_explicit_amounts(proposal, body.text)
         result = await run_in_threadpool(
@@ -240,6 +241,7 @@ def create_app(settings=None, providers=None):
                     **ledger.state(owner.business_id, owner.id),
                     **await inference.capabilities(),
                     "language": settings.default_language,
+                    "voice_languages": language_options(),
                     "max_audio_seconds": settings.max_audio_seconds,
                     "vad_silence_ms": settings.vad_silence_ms,
                 }
@@ -261,6 +263,7 @@ def create_app(settings=None, providers=None):
                     **ledger.state(owner.business_id, owner.id),
                     **await inference.capabilities(),
                     "language": settings.default_language,
+                    "voice_languages": language_options(),
                     "max_audio_seconds": settings.max_audio_seconds,
                     "vad_silence_ms": settings.vad_silence_ms,
                 }
@@ -379,6 +382,27 @@ def create_app(settings=None, providers=None):
             headers={"X-Audio-Sample-Rate": "24000", "X-Audio-Encoding": "pcm_s16le"},
         )
 
+    async def recognize(audio, language):
+        if len(audio) < 3200 or len(audio) % 2:
+            raise DomainError("That recording was too short. Wait for Listening, then speak.", "no_speech")
+        transcript = await inference.transcribe(bytes(audio), language)
+        if not transcript.strip() or len(transcript) > 2000:
+            raise DomainError("Try a shorter, clear sentence.", "invalid_transcript")
+        return transcript
+
+    @app.post("/api/transcriptions")
+    async def transcribe_recording(request: Request, language: InputLanguage):
+        owner = auth(request, True)
+        rate_limit(owner)
+        if request.headers.get("content-type") != "application/octet-stream":
+            raise DomainError("Expected 16 kHz mono PCM.", "audio_format", 415)
+        audio = bytearray()
+        async for chunk in request.stream():
+            if len(audio) + len(chunk) > settings.max_audio_seconds * 32000:
+                raise DomainError("Try a shorter sentence.", "request_too_large", 413)
+            audio.extend(chunk)
+        return {"text": await recognize(audio, language)}
+
     @app.websocket("/api/voice")
     async def voice(socket: WebSocket):
         try:
@@ -435,9 +459,7 @@ def create_app(settings=None, providers=None):
                 elif event.get("type") == "end" and header:
                     try:
                         await socket.send_json({"type": "processing"})
-                        transcript = await inference.transcribe(
-                            bytes(audio), header.language
-                        )
+                        transcript = await recognize(audio, header.language)
                         await socket.send_json(
                             {"type": "transcript", "text": transcript, "final": True}
                         )

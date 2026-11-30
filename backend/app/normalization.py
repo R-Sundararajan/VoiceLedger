@@ -123,6 +123,26 @@ ZERO = {
 }
 
 
+# Common recognizer outputs such as "५ सौ", "পাঁচশো" and "5 వేల".
+# Only scale a complete numeric phrase; leave unfamiliar words for clarification.
+REGIONAL_SCALES = {
+    **dict.fromkeys("सौ शंभर शे শত শো শ હંડ્રેડ સો వంద వందలు ನೂರು ನೂರ ಹಂಡ್ರೆಡ್ നൂറ് நூறு ਸੌ سو".split(), 100),
+    **dict.fromkeys("हज़ार हजार হাজার હજાર వెయ్యి వేల ಸಾವಿರ ആയിരം ਹਜ਼ਾਰ ہزار".split(), 1000),
+    **dict.fromkeys("लाख লক্ষ লাখ લાખ లక్ష ಲಕ್ಷ ലക്ഷം ਲੱਖ لاکھ".split(), 100000),
+    **dict.fromkeys("करोड़ कोटी কোটি કરોડ కోటి ಕೋಟಿ കോടി ਕਰੋੜ کروڑ".split(), 10000000),
+}
+REGIONAL_UNITS = {
+    word: n for n, words in enumerate([
+        "एक এক એક ఒక ಒಂದು ഒരു ਇੱਕ ایک", "दो दोन দুই બે రెండు ಎರಡು രണ്ട് ਦੋ دو",
+        "तीन তিন ત્રણ మూడు ಮೂರು മൂന്ന് ਤਿੰਨ تین", "चार চার ચાર నాలుగు ನಾಲ್ಕು നാല് ਚਾਰ چار",
+        "पाँच पांच पाच পাঁচ પાંચ ఐదు ಐದು അഞ്ച് ਪੰਜ پانچ", "छह छः सहा ছয় છ ఆరు ಆರು ആറ് ਛੇ چھ",
+        "सात সাত સાત ఏడు ಏಳು ഏഴ് ਸੱਤ سات", "आठ আট આઠ ఎనిమిది ಎಂಟು എട്ട് ਅੱਠ آٹھ",
+        "नौ नऊ নয় નવ తొమ్మిది ಒಂಬತ್ತು ഒമ്പത് ਨੌਂ نو",
+    ], 1) for word in words.split()
+}
+CURRENCY_WORDS = "रुपए रुपये रुपए रुपया টাকা રૂપિયા રૂપિયાં రూపాయలు ರೂಪಾಯಿ ರೂಪಾಯಿಗಳು രൂപ രൂപയാണ് ਰੁਪਏ روپے".split()
+
+
 def money(text: str) -> int:
     value = normalized(text)
     value = "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in value)
@@ -141,6 +161,17 @@ def money(text: str) -> int:
     value = re.sub(
         r"(?:₹|\b(?:rs\.?|inr|rupees?|rupe[e]?s)\b|ரூபாய்|ரூபா|रुपये|रुपया)", " ", value
     ).strip()
+    value = re.sub(r"(?:%s)$" % "|".join(map(re.escape, CURRENCY_WORDS)), "", value).strip()
+    for suffix, multiplier in REGIONAL_SCALES.items():
+        if value.endswith(suffix):
+            prefix = value[:-len(suffix)].strip()
+            if prefix == "":
+                return multiplier * 100
+            if prefix.isdecimal() or prefix in REGIONAL_UNITS:
+                count = int(prefix) if prefix.isdecimal() else REGIONAL_UNITS[prefix]
+                return money(str(count * multiplier))
+    if value in REGIONAL_UNITS:
+        return REGIONAL_UNITS[value] * 100
     for phrase in sorted(TAMIL_THOUSANDS, key=len, reverse=True):
         if value.startswith(phrase):
             rest = value[len(phrase) :].strip()
@@ -158,6 +189,8 @@ def money(text: str) -> int:
             raise InvalidFact(
                 "Please clarify the amount without an approximation or negation."
             )
+        if any(c.isalpha() and not c.isascii() for c in value):
+            raise InvalidFact("Please clarify the whole amount using digits.")
         return money(literal[0])
     if re.fullmatch(r"\d[\d,]*(?:\.\d+)?", value):
         if "." in value and len(value.rsplit(".", 1)[1]) > 2:
@@ -212,6 +245,9 @@ def payment_method(text: str) -> str:
         )
     ):
         return "upi"
+    if value in {"নগদ", "रोख", "રોકડા", "నగదుగా", "నగదు", "ನಗದು", "പണമായി",
+                  "ਨਕਦ", "نقد", "ரொக்கமாக", "ரொக்கமாகக்", "कैश", "ক্যাশ"}:
+        return "cash"
     if any(t in value for t in ("cash", "கேஷ்", "பணம்", "ரொக்கம்", "नकद")):
         return "cash"
     if any(t in value for t in ("bank", "transfer", "வங்கி")):
@@ -258,18 +294,22 @@ def collection_date(text: str, reference: date) -> str:
     return parsed.isoformat()
 
 
-NEGATION = re.compile(
-    r"\b(no|not|don[’']?t|never|cancel|stop|wait|pann[aā]*(?:dh|th|d|t)(?:e|a|ai|ē)y?|vendam|vendaam|venam|illa|illai|nahi|nahin|mat|but|except|unless|maybe|later)\b|வேண்டாம்|வேண்டா|சேமிக்காத|இல்லை|ஆனால்|नहीं|मत",
-    re.I,
-)
-POSITIVE = re.compile(
-    r"\b(save|confirm|yes|okay|ok|seri|aama|aam|haan|sahi)\b|சேமி|சரி|ஆம்|பதிவு செய்|हाँ|सेव",
-    re.I,
-)
+def command_text(text: str) -> str:
+    return normalized(text).rstrip(".!।۔").strip()
 
 
-def positive_confirmation(text: str) -> bool:
-    return bool(POSITIVE.search(text)) and not NEGATION.search(text)
+def positive_confirmation(text: str, language="en-IN") -> bool:
+    from .voice_languages import GUIDES
+
+    clean = command_text(text)
+    if clean == normalized(GUIDES[language].confirm):
+        return True
+    if clean in {"சேமி", "பதிவு செய்", "சரி சேமி", "ஆம் சேமி", "सेव करो", "हाँ सेव करो"}:
+        return True
+    return bool(re.fullmatch(
+        r"(?:(?:yes|okay|ok|seri|aama|haan)[, ]+)?(?:please )?(?:save|confirm)"
+        r"(?: (?:it|this|please|pannidu|the record|and save))?", clean
+    ))
 
 
 def copied(value: str, evidence: str, text: str) -> bool:

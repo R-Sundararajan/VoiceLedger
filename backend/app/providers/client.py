@@ -20,8 +20,9 @@ class Providers:
     def __init__(self, settings: Settings):
         self.settings = settings
 
-    def client(self):
-        return httpx.AsyncClient(timeout=self.settings.provider_timeout_seconds)
+    def client(self, provider):
+        # Private inference traffic should go directly to the configured worker.
+        return httpx.AsyncClient(timeout=self.settings.provider_timeout_seconds, trust_env=provider != "local")
 
     def headers(self):
         if not self.settings.sarvam_api_key:
@@ -33,7 +34,7 @@ class Providers:
     async def capabilities(self):
         local = {"state": "unavailable", "roles": {}}
         try:
-            async with httpx.AsyncClient(timeout=2) as client:
+            async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
                 response = await client.get(self.settings.inference_url + "/status")
                 response.raise_for_status()
                 local = response.json()
@@ -61,7 +62,7 @@ class Providers:
         return {"integrations": result, "local": local}
 
     async def transcribe(self, pcm: bytes, language: str):
-        async with self.client() as client:
+        async with self.client(self.settings.stt_provider) as client:
             if self.settings.stt_provider == "local":
                 response = await client.post(
                     self.settings.inference_url + "/transcribe",
@@ -87,7 +88,7 @@ class Providers:
                     files={"file": ("utterance.wav", output.getvalue(), "audio/wav")},
                 )
             if not response.is_success:
-                raise ProviderError()
+                raise ProviderError("Speech recognition failed. Check voice services and try again.")
             text = response.json().get("transcript", "").strip()
             if not text:
                 raise ProviderError(
@@ -98,7 +99,7 @@ class Providers:
 
     async def interpret(self, text: str, context: dict, language: str):
         body = {"text": text, "context": context, "language": language}
-        async with self.client() as client:
+        async with self.client(self.settings.nlu_provider) as client:
             if self.settings.nlu_provider == "local":
                 response = await client.post(
                     self.settings.inference_url + "/interpret", json=body
@@ -143,7 +144,7 @@ class Providers:
             )
 
     async def speech(self, text, language):
-        async with self.client() as client:
+        async with self.client(self.settings.tts_provider) as client:
             local = self.settings.tts_provider == "local"
             url = (
                 self.settings.inference_url + "/speech"

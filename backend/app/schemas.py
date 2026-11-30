@@ -2,6 +2,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+from .voice_languages import InputLanguage
+
+
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -45,7 +48,7 @@ class DraftTarget(StrictModel):
 class TurnRequest(DraftTarget):
     text: str = Field(min_length=1, max_length=2000)
     turn_id: str = Field(min_length=8, max_length=80)
-    language: Literal["ta-IN", "en-IN", "hi-IN"] = "ta-IN"
+    language: InputLanguage = "ta-IN"
     summary_token: str | None = None
 
 
@@ -64,7 +67,7 @@ class ManualFields(StrictModel):
 class ManualRequest(DraftTarget):
     invoice_id: str | None = Field(default=None, max_length=80)
     fields: ManualFields
-    language: Literal["ta-IN", "en-IN", "hi-IN"] = "en-IN"
+    language: InputLanguage = "en-IN"
 
 
 class ConfirmRequest(StrictModel):
@@ -78,7 +81,7 @@ class LoginRequest(StrictModel):
 
 
 INTERPRETER_SYSTEM = """You interpret natural speech for an Indian service worker's job ledger.
-Understand Tamil, Tanglish (Romanized Tamil mixed with English), Hindi and English.
+Understand the selected Indian input language and code-switching with English. Preserve names, service descriptions, amounts and methods verbatim in the original script.
 Return only JSON matching the supplied schema. You propose facts, never compute money.
 Distinguish a NEW completed service job from a payment against an EXISTING invoice.
 customer is the customer name: the person whose house/shop the worker visited or

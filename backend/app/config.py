@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 import os
+from .voice_languages import GUIDES
 
 
 def flag(name: str, default: bool) -> bool:
@@ -40,6 +41,8 @@ class Settings:
             if raw is not None:
                 values[name] = int(raw) if isinstance(field.default, int) else raw
         settings = cls(**values)
+        if settings.default_language not in GUIDES:
+            raise ValueError("DEFAULT_LANGUAGE must be a supported voice input locale")
         if settings.app_mode not in ("local", "hosted"):
             raise ValueError("APP_MODE must be local or hosted")
         if any(
