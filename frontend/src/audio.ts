@@ -68,9 +68,11 @@ export class VoiceAudio {
       pending = joined;
       peak = Math.max(peak, rms);
       if (pending.length >= 3200) {
-        onChunk(pending.buffer, peak);
+        const bytes = pending.buffer;
+        const chunkPeak = peak;
         pending = new Uint8Array();
         peak = 0;
+        onChunk(bytes, chunkPeak);
       }
     };
     this.source = context.createMediaStreamSource(this.stream);
@@ -78,16 +80,24 @@ export class VoiceAudio {
     silent.gain.value = 0;
     silent.connect(context.destination);
     if (context.audioWorklet) {
-      if (!this.workletLoaded) {
-        await context.audioWorklet.addModule("/capture-worklet.js");
+      try {
+        if (!this.workletLoaded) {
+          await context.audioWorklet.addModule("/capture-worklet.js");
+          this.workletLoaded = true;
+        }
         if (generation !== this.generation)
           throw new DOMException("Stopped", "AbortError");
-        this.workletLoaded = true;
+        const node = new AudioWorkletNode(context, "voiceledger-capture");
+        node.port.onmessage = (event) => receive(event.data);
+        this.node = node;
+      } catch (error) {
+        if (generation !== this.generation || !context.createScriptProcessor)
+          throw error;
+        // Some browsers expose AudioWorklet but fail to load the processor module.
+        // Capture the same microphone samples through the existing Web Audio path.
       }
-      const node = new AudioWorkletNode(context, "voiceledger-capture");
-      node.port.onmessage = (event) => receive(event.data);
-      this.node = node;
-    } else {
+    }
+    if (!this.node) {
       const node = context.createScriptProcessor(2048, 1, 1);
       node.onaudioprocess = (event) =>
         receive(event.inputBuffer.getChannelData(0));

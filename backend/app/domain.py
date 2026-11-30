@@ -260,7 +260,7 @@ class Ledger:
             elif proposal.intent == "confirm":
                 if (
                     not draft
-                    or not positive_confirmation(request.text)
+                    or not positive_confirmation(request.text, request.language)
                     or proposal.changes
                 ):
                     result["response_text"] = (

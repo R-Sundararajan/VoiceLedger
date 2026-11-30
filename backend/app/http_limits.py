@@ -11,6 +11,8 @@ class BoundedJSON:
         if (
             scope["type"] != "http"
             or scope["method"] != "POST"
+            # This route authenticates first and bounds raw PCM as it reads.
+            or scope["path"] == "/api/transcriptions"
             or not scope["path"].startswith("/api/")
         ):
             return await self.app(scope, receive, send)

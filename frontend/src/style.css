@@ -737,3 +737,40 @@ summary {
     transform: none;
   }
 }
+
+.voice-guide {
+  padding: 14px 20px;
+  border-top: 1px solid #4b5044;
+  color: #fffdf7;
+}
+.voice-guide > span,
+.voice-guide small {
+  color: #d1d3c6;
+  font-size: 0.82rem;
+}
+.voice-guide > p {
+  margin-top: 4px;
+  line-height: 1.55;
+}
+.voice-guide details {
+  margin: 4px 0 0;
+}
+.voice-guide summary {
+  min-height: 44px;
+  font-size: 0.88rem;
+}
+.voice-guide dl > div {
+  display: block;
+  margin: 9px 0;
+}
+.voice-guide dt {
+  color: #d1d3c6;
+  font-size: 0.82rem;
+}
+.voice-guide dd {
+  text-align: start;
+  font-weight: 500;
+}
+.capture-head select {
+  max-width: 54%;
+}

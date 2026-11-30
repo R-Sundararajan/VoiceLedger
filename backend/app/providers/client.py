@@ -20,8 +20,12 @@ class Providers:
     def __init__(self, settings: Settings):
         self.settings = settings
 
-    def client(self):
-        return httpx.AsyncClient(timeout=self.settings.provider_timeout_seconds)
+    def client(self, provider):
+        # Private inference traffic should go directly to the configured worker.
+        return httpx.AsyncClient(
+            timeout=self.settings.provider_timeout_seconds,
+            trust_env=provider != "local",
+        )
 
     def headers(self):
         key = self.settings.sarvam_api_key.strip()
@@ -41,7 +45,7 @@ class Providers:
         if "local" in providers.values():
             local["state"] = "unavailable"
             try:
-                async with httpx.AsyncClient(timeout=2) as client:
+                async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
                     response = await client.get(self.settings.inference_url + "/status")
                     response.raise_for_status()
                     local = response.json()
@@ -64,9 +68,10 @@ class Providers:
         return {"integrations": result, "local": local}
 
     async def transcribe(self, pcm: bytes, language: str):
-        local = self.settings.stt_provider == "local"
+        provider = self.settings.stt_provider
+        local = provider == "local"
         headers = None if local else self.headers()
-        async with self.client() as client:
+        async with self.client(provider) as client:
             if local:
                 response = await client.post(
                     self.settings.inference_url + "/transcribe",
@@ -92,7 +97,9 @@ class Providers:
                     files={"file": ("utterance.wav", output.getvalue(), "audio/wav")},
                 )
             if not response.is_success:
-                raise ProviderError()
+                raise ProviderError(
+                    "Speech recognition failed. Check voice services and try again."
+                )
             text = response.json().get("transcript", "").strip()
             if not text:
                 raise ProviderError(
@@ -103,9 +110,10 @@ class Providers:
 
     async def interpret(self, text: str, context: dict, language: str):
         body = {"text": text, "context": context, "language": language}
-        local = self.settings.nlu_provider == "local"
+        provider = self.settings.nlu_provider
+        local = provider == "local"
         headers = None if local else self.headers()
-        async with self.client() as client:
+        async with self.client(provider) as client:
             if local:
                 response = await client.post(
                     self.settings.inference_url + "/interpret", json=body
@@ -150,9 +158,10 @@ class Providers:
             )
 
     async def speech(self, text, language):
-        local = self.settings.tts_provider == "local"
+        provider = self.settings.tts_provider
+        local = provider == "local"
         headers = None if local else self.headers()
-        async with self.client() as client:
+        async with self.client(provider) as client:
             url = (
                 self.settings.inference_url + "/speech"
                 if local

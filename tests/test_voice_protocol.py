@@ -63,3 +63,26 @@ def test_authenticated_pcm_socket_produces_only_unconfirmed_draft(database_optio
             assert result["draft"]["state"] == "clarifying"
         assert inference.audio == b"\0\0" * 8000
         assert client.get("/api/state").json()["records"] == []
+
+
+def test_http_microphone_transport_uses_same_recognizer_without_writing(tmp_path):
+    inference = TestInference()
+    app = create_app(Settings(database_path=str(tmp_path / "http.sqlite3"), max_audio_seconds=2), inference)
+    path = "/api/transcriptions?language=te-IN"
+    pcm = bytes(48000)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as client:
+        assert client.post(path, content=pcm).status_code == 401
+        boot = client.get("/api/bootstrap").json()
+        headers = {"Origin": "http://localhost", "X-CSRF-Token": boot["csrf_token"],
+                   "Content-Type": "application/octet-stream"}
+        assert client.post(path, headers={**headers, "Origin": "https://elsewhere.example"}, content=pcm).status_code == 403
+        assert client.post(path, headers=headers, content=bytes(64002)).status_code == 413
+        assert client.post(path, headers=headers, content=bytes(101)).status_code == 422
+        assert client.post(path, headers=headers, content=bytes(48001)).status_code == 422
+        assert inference.audio is None
+        response = client.post(path, headers=headers, content=pcm)
+        assert response.status_code == 200
+        assert response.json()["text"] == "Customer Nila appliance repair 700"
+        assert inference.audio == pcm
+        state = client.get("/api/state").json()
+        assert state["draft"] is None and state["records"] == []

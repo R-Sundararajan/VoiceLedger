@@ -10,14 +10,14 @@ The hosted service serves the React interface and FastAPI from one container. Ne
 
 ## Create the web service
 
-In the [Render Dashboard](https://dashboard.render.com/), use **New → Blueprint**. Connect the GitHub repository and select the branch containing `render.yaml`. Supply `DATABASE_URL` when prompted. Review the proposed resources before deployment. The Blueprint specifies one Free web service and generates a random `OWNER_ACCESS_TOKEN`. [Blueprint reference](https://render.com/docs/blueprint-spec)
+In the [Render Dashboard](https://dashboard.render.com/), use **New → Blueprint**. Connect the GitHub repository and select `feat/free-cloud-deployment`. Supply `DATABASE_URL` when prompted. Review the proposed resources before deployment. The Blueprint specifies one Free web service and generates a random `OWNER_ACCESS_TOKEN`. [Blueprint reference](https://render.com/docs/blueprint-spec)
 
 For manual setup, choose **New → Web Service** and use these settings. [Docker services on Render](https://render.com/docs/docker)
 
 | Setting | Value |
 | --- | --- |
 | Repository | `R-Sundararajan/VoiceLedger` |
-| Branch | The deployment branch containing `Dockerfile.render` and `render.yaml` |
+| Branch | `feat/free-cloud-deployment` |
 | Name | `voiceledger-demo` or a unique name for the demo |
 | Language | Docker |
 | Region | Singapore |

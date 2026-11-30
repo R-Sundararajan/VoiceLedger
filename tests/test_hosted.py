@@ -89,6 +89,15 @@ def test_hosted_manual_entry_without_inference(database_options, monkeypatch):
         )
         assert turn.status_code == 503 and turn.json()["code"] == "missing_key"
         assert client.get("/api/speech/unavailable").json()["code"] == "missing_key"
+        transcription = client.post(
+            "/api/transcriptions?language=ta-IN",
+            headers={**headers, "Content-Type": "application/octet-stream"},
+            content=b"\0\0" * 4000,
+        )
+        assert (
+            transcription.status_code == 503
+            and transcription.json()["code"] == "missing_key"
+        )
 
         entry = {
             "expected_version": 0,

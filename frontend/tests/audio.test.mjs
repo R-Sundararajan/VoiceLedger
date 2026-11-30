@@ -91,3 +91,44 @@ test("a truncated PCM response stops already scheduled playback", async (t) => {
   assert.equal(stops, 1);
   assert.deepEqual(audio.speakers, []);
 });
+test("finishing inside the chunk callback cannot send the last PCM block twice", async (t) => {
+  const audio = new VoiceAudio();
+  const node = { connect() {}, disconnect() {} };
+  t.mock.getter(globalThis, "navigator", () => ({
+    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) },
+  }));
+  const oldWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: { isSecureContext: true },
+  });
+  t.after(() => {
+    if (oldWindow) Object.defineProperty(globalThis, "window", oldWindow);
+    else delete globalThis.window;
+  });
+  audio.unlock = async () => {};
+  audio.context = {
+    sampleRate: 16000,
+    audioWorklet: {
+      async addModule() {
+        throw new Error("Module unavailable");
+      },
+    },
+    createGain: () => ({ gain: {}, connect() {} }),
+    createMediaStreamSource: () => node,
+    createScriptProcessor: () => node,
+    close: async () => {},
+  };
+  let count = 0;
+  await audio.capture((bytes) => {
+    count++;
+    assert.equal(bytes.byteLength, 4094);
+    assert.equal(audio.drain(), null);
+  });
+  audio.muted = false;
+  node.onaudioprocess({
+    inputBuffer: { getChannelData: () => new Float32Array(2048) },
+  });
+  assert.equal(count, 1);
+  audio.stop();
+});

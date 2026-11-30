@@ -49,6 +49,21 @@ type Integration = {
   percent?: number;
   file?: string;
 };
+type VoiceGuide = {
+  label: string;
+  job: string;
+  correction: string;
+  payment: string;
+  confirm: string;
+  cancel: string;
+  repeat: string;
+  dues: string;
+};
+function roleReady(boot: Bootstrap | null, role: string) {
+  return ["ready", "configured"].includes(
+    boot?.integrations?.[role]?.state || "",
+  );
+}
 type Bootstrap = {
   authenticated: boolean;
   login_required?: boolean;
@@ -59,6 +74,7 @@ type Bootstrap = {
   integrations: { [key: string]: Integration };
   local?: { state: string; message?: string };
   language?: string;
+  voice_languages?: { [code: string]: VoiceGuide };
   max_audio_seconds?: number;
   vad_silence_ms?: number;
 };
@@ -80,6 +96,13 @@ type Phase =
   | "saved"
   | "offline"
   | "error";
+type VoiceTurn = {
+  turn_id: string;
+  draft_id: string | null;
+  expected_version: number;
+  language: string;
+  summary_token?: string | null;
+};
 type SaveAttempt = {
   id: string;
   expected_version: number;
@@ -110,6 +133,7 @@ export default function App() {
     [draft, setDraft] = useState<Draft | null>(null);
   const [records, setRecords] = useState<Record[]>([]),
     [dues, setDues] = useState<Record[]>([]);
+  const [voiceStep, setVoiceStep] = useState("");
   const [savedInvoiceId, setSavedInvoiceId] = useState<string | null>(null);
   const [tab, setTab] = useState("speak"),
     [phase, setPhase] = useState<Phase>("idle"),
@@ -136,7 +160,11 @@ export default function App() {
   state.current = { draft, language, boot };
   const silence = useRef({ start: 0, lastSpeech: 0, voiced: false }),
     cancelPlayback = useRef<AbortController | null>(null),
-    pendingTurn = useRef<object | null>(null);
+    pendingTurn = useRef<VoiceTurn | null>(null);
+  const recording = useRef<{ chunks: ArrayBuffer[]; size: number } | null>(
+    null,
+  );
+  const upload = useRef<AbortController | null>(null);
   const voiceSaveKey = useRef<string | null>(null);
 
   async function request(path: string, body?: object) {
@@ -188,7 +216,10 @@ export default function App() {
       setDraft(data.draft || null);
       setRecords(data.records || []);
       setDues(data.dues || []);
-      if (data.language) setLanguage(data.language);
+      const preferred = localStorage.getItem("voiceledger.input-language");
+      if (preferred && data.voice_languages?.[preferred])
+        setLanguage(preferred);
+      else if (data.language) setLanguage(data.language);
       setPhase((old) => (old === "offline" ? "idle" : old));
     } catch (e) {
       setError((e as Error).message);
@@ -253,25 +284,16 @@ export default function App() {
     };
   }, []);
 
-  const missingVoiceKey = Object.values(boot?.integrations || {}).some(
-    (i) => i.state === "missing_key",
-  );
   const missingInterpreterKey =
     boot?.integrations?.nlu?.state === "missing_key";
+  const missingVoiceInputKey =
+    boot?.integrations?.stt?.state === "missing_key" || missingInterpreterKey;
   useEffect(() => {
-    if (boot?.authenticated && missingVoiceKey) setShowText(true);
-  }, [boot?.authenticated, missingVoiceKey]);
+    if (boot?.authenticated && missingVoiceInputKey) setShowText(true);
+  }, [boot?.authenticated, missingVoiceInputKey]);
 
-  const allReady =
-    boot &&
-    ["stt", "nlu", "tts"].every((key) => !!boot.integrations?.[key]) &&
-    Object.values(boot.integrations || {}).every((i) =>
-      ["ready", "configured"].includes(i.state),
-    ) &&
-    (!Object.values(boot.integrations || {}).some(
-      (i) => i.provider === "local",
-    ) ||
-      boot.local?.state === "ready");
+  const inputReady = roleReady(boot, "stt") && roleReady(boot, "nlu");
+  const guide = boot?.voice_languages?.[language];
   const working = ["processing", "speaking", "saving"].includes(phase);
   const blocked = working || !!attempt || !boot?.authenticated;
   const saved = savedInvoiceId
@@ -286,17 +308,20 @@ export default function App() {
     pendingTurn.current = null;
     cancelPlayback.current?.abort();
     cancelPlayback.current = null;
+    recording.current = null;
+    upload.current?.abort();
+    upload.current = null;
     audio.current.stop();
     socket.current?.close();
     socket.current = null;
     setLevel(0);
+    setVoiceStep("");
     setPhase("idle");
   }
   function beginTurn() {
     if (
       !active.current ||
-      !socket.current ||
-      socket.current.readyState !== WebSocket.OPEN
+      (!recording.current && socket.current?.readyState !== WebSocket.OPEN)
     )
       return;
     silence.current = {
@@ -306,14 +331,14 @@ export default function App() {
     };
     const current = state.current.draft;
     const header = {
-      type: "begin",
       turn_id: crypto.randomUUID(),
       ...target(current),
       language: state.current.language,
       summary_token: current?.summary_token,
     };
     voiceSaveKey.current = current?.summary_token ? header.turn_id : null;
-    socket.current.send(JSON.stringify(header));
+    if (!recording.current)
+      socket.current?.send(JSON.stringify({ type: "begin", ...header }));
     pendingTurn.current = header;
     audio.current.muted = false;
     busy.current = false;
@@ -324,12 +349,67 @@ export default function App() {
     if (busy.current || !pendingTurn.current) return;
     audio.current.muted = true;
     busy.current = true;
+    const header = pendingTurn.current;
     pendingTurn.current = null;
+    setVoiceStep("Transcribing your words");
     setPhase("processing");
     setLevel(0);
     const tail = audio.current.drain();
+    if (recording.current) {
+      const { chunks } = recording.current;
+      if (tail) chunks.push(tail);
+      recording.current = { chunks: [], size: 0 };
+      void submitRecording(
+        header,
+        new Blob(chunks, { type: "application/octet-stream" }),
+        actionEpoch.current,
+      );
+      return;
+    }
     if (tail) socket.current?.send(tail);
     socket.current?.send(JSON.stringify({ type: "end" }));
+  }
+  async function submitRecording(header: VoiceTurn, body: Blob, epoch: number) {
+    try {
+      upload.current = new AbortController();
+      const res = await fetch(
+        "/api/transcriptions?language=" + encodeURIComponent(header.language),
+        {
+          method: "POST",
+          headers: { "X-CSRF-Token": state.current.boot?.csrf_token || "" },
+          body,
+          signal: upload.current.signal,
+        },
+      );
+      if (epoch !== actionEpoch.current) return;
+      if (res.status === 404 || res.status === 405)
+        throw new Error(
+          "Voice connection failed. Rebuild the app service for HTTP voice input, or use Type instead.",
+        );
+      const data = await res.json();
+      if (!res.ok)
+        throw new Error(data.message || "Unable to transcribe this recording.");
+      if (epoch !== actionEpoch.current) return;
+      setTranscript(data.text);
+      setVoiceStep("Updating your card");
+      const result = await request("/api/turns", {
+        ...header,
+        text: data.text,
+      });
+      if (epoch !== actionEpoch.current) {
+        await refresh();
+        return;
+      }
+      voiceSaveKey.current = null;
+      await handleResult(result, epoch);
+    } catch (e) {
+      if (epoch !== actionEpoch.current) return;
+      stop();
+      setError((e as Error).message);
+      setPhase("error");
+      if (header.summary_token) await checkTurnSave(header.turn_id);
+      await refresh().catch(() => {});
+    }
   }
   async function handleResult(result: Result, epoch = actionEpoch.current) {
     if (epoch !== actionEpoch.current) return;
@@ -365,9 +445,14 @@ export default function App() {
     await speak(result, epoch);
   }
   async function speak(result: Result, epoch = actionEpoch.current) {
-    if (!result.speech_id) {
+    if (!result.speech_id || !roleReady(state.current.boot, "tts")) {
       stop();
       setPhase(result.operation ? "saved" : "idle");
+      setError(
+        result.operation
+          ? "Saved to your ledger. Speech playback is unavailable."
+          : "Read the reply on your card. Tap the microphone to continue.",
+      );
       return;
     }
     setPhase("speaking");
@@ -397,21 +482,23 @@ export default function App() {
   }
   async function start() {
     setError("");
-    if (!allReady) {
-      setError(
-        "Voice is unavailable. Choose Type instead to record the details.",
-      );
-      setShowText(true);
-      return;
-    }
     if (active.current) {
       if (phase === "listening") finishTurn();
       else stop();
       return;
     }
+    if (!inputReady) {
+      setShowModels(true);
+      setError(
+        "Voice input needs speech recognition and the interpreter. Check their status above or use Type instead.",
+      );
+      setShowText(true);
+      return;
+    }
     if (mutation.current || working || attempt || !boot?.authenticated) return;
     setShowText(false);
     const epoch = ++actionEpoch.current;
+    setVoiceStep("Opening microphone");
     const device = new VoiceAudio();
     audio.current = device;
     active.current = true;
@@ -421,21 +508,34 @@ export default function App() {
         if (
           !active.current ||
           busy.current ||
-          socket.current?.readyState !== WebSocket.OPEN
+          (!recording.current && socket.current?.readyState !== WebSocket.OPEN)
         )
           return;
-        if (socket.current.bufferedAmount > 512000) {
+        if (socket.current && socket.current.bufferedAmount > 512000) {
           stop();
           setError(
             "The connection is too slow. Reconnect and try a shorter utterance.",
           );
           return;
         }
-        socket.current.send(chunk);
+        const capture = recording.current;
+        if (capture) {
+          const remaining =
+            (state.current.boot?.max_audio_seconds || 20) * 32000 -
+            capture.size;
+          const bounded =
+            remaining >= chunk.byteLength ? chunk : chunk.slice(0, remaining);
+          capture.chunks.push(bounded);
+          capture.size += bounded.byteLength;
+          if (remaining <= chunk.byteLength) {
+            finishTurn();
+            return;
+          }
+        } else socket.current?.send(chunk);
         setLevel(Math.min(1, rms * 14));
         const now = performance.now(),
           s = silence.current;
-        if (rms > 0.016) {
+        if (rms > 0.008) {
           s.voiced = true;
           s.lastSpeech = now;
         }
@@ -445,8 +545,14 @@ export default function App() {
             now - s.start > 700) ||
           now - s.start >
             (state.current.boot?.max_audio_seconds || 20) * 1000 - 250
-        )
-          finishTurn();
+        ) {
+          if (!s.voiced) {
+            stop();
+            setError(
+              "No speech detected. Check your selected microphone and try again, or choose Type instead.",
+            );
+          } else finishTurn();
+        }
       });
       if (epoch !== actionEpoch.current) {
         device.stop();
@@ -457,14 +563,38 @@ export default function App() {
       );
       socket.current = ws;
       active.current = true;
+      let established = false;
+      const handshakeTimer = window.setTimeout(() => useHttpRecording(), 8000);
+      function useHttpRecording() {
+        if (
+          epoch !== actionEpoch.current ||
+          established ||
+          socket.current !== ws
+        )
+          return false;
+        window.clearTimeout(handshakeTimer);
+        socket.current = null;
+        ws.onclose = ws.onerror = ws.onmessage = ws.onopen = null;
+        ws.close();
+        recording.current = { chunks: [], size: 0 };
+        beginTurn();
+        return true;
+      }
       ws.onopen = () =>
         ws.send(JSON.stringify({ csrf_token: state.current.boot?.csrf_token }));
       ws.onmessage = (event) => {
         if (epoch !== actionEpoch.current) return;
         const data = JSON.parse(event.data);
-        if (data.type === "ready") beginTurn();
+        if (data.type === "ready") {
+          window.clearTimeout(handshakeTimer);
+          established = true;
+          beginTurn();
+        }
         if (data.type === "processing") setPhase("processing");
-        if (data.type === "transcript") setTranscript(data.text);
+        if (data.type === "transcript") {
+          setTranscript(data.text);
+          setVoiceStep("Updating your card");
+        }
         if (data.type === "result") {
           voiceSaveKey.current = null;
           void handleResult(data, epoch);
@@ -479,12 +609,14 @@ export default function App() {
         }
       };
       ws.onerror = () => {
+        if (useHttpRecording()) return;
         if (epoch !== actionEpoch.current) return;
         stop();
         setPhase("error");
         setError("Voice connection failed. Check your connection and retry.");
       };
       ws.onclose = () => {
+        if (useHttpRecording()) return;
         if (epoch === actionEpoch.current && active.current) {
           stop();
           if (voiceSaveKey.current) void checkTurnSave(voiceSaveKey.current);
@@ -647,10 +779,11 @@ export default function App() {
       setTranscript("");
       setText("");
       setShowText(
-        (!!invoice && !allReady) ||
+        (!!invoice && !inputReady) ||
           (!invoice && result.draft?.state !== "awaiting_confirmation"),
       );
-      if (invoice && allReady) await speak(result);
+      if (invoice && result.speech_id && roleReady(boot, "tts"))
+        await speak(result);
     } catch (e) {
       setError((e as Error).message);
       setPhase("error");
@@ -758,8 +891,8 @@ export default function App() {
             aria-expanded={showModels}
             onClick={() => setShowModels(!showModels)}
           >
-            <i className={allReady ? "ready" : ""} />
-            {!boot ? "Connecting" : allReady ? "Voice ready" : "Voice status"}
+            <i className={inputReady ? "ready" : ""} />
+            {!boot ? "Connecting" : inputReady ? "Voice ready" : "Voice status"}
             <SlidersHorizontal size={14} />
           </button>
         </div>
@@ -870,15 +1003,27 @@ export default function App() {
                       {phaseText}
                     </span>
                     <select
-                      aria-label="Conversation language"
+                      aria-label="Voice input language"
                       value={language}
                       onChange={(e) => {
                         stop();
+                        localStorage.setItem(
+                          "voiceledger.input-language",
+                          e.target.value,
+                        );
                         setLanguage(e.target.value);
                       }}
                     >
-                      <option value="ta-IN">தமிழ் + English</option>
-                      <option value="en-IN">English (India)</option>
+                      {Object.entries(
+                        boot?.voice_languages ?? {
+                          "ta-IN": { label: "தமிழ் · Tamil" },
+                          "en-IN": { label: "English" },
+                        },
+                      ).map(([code, item]) => (
+                        <option key={code} value={code}>
+                          {item.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <div className="console">
@@ -899,7 +1044,8 @@ export default function App() {
                         }
                         onClick={() => void start()}
                         disabled={
-                          (!active.current && (blocked || missingVoiceKey)) ||
+                          (!active.current &&
+                            (blocked || missingVoiceInputKey)) ||
                           phase === "speaking"
                         }
                       >
@@ -916,7 +1062,7 @@ export default function App() {
                     </div>
                     <h2>
                       {phase === "listening"
-                        ? "Tell me about the job"
+                        ? "Listening"
                         : phase === "speaking"
                           ? "Reading your card"
                           : phase === "processing"
@@ -925,7 +1071,7 @@ export default function App() {
                               ? "Review your draft"
                               : payment
                                 ? "Record this receipt"
-                                : missingVoiceKey
+                                : missingVoiceInputKey
                                   ? "Enter job details"
                                   : "Tap to speak"}
                     </h2>
@@ -936,7 +1082,7 @@ export default function App() {
                             .join(" · ")
                         : readyToConfirm
                           ? "Check the details before you save."
-                          : missingVoiceKey
+                          : missingVoiceInputKey
                             ? `Voice AI unavailable. API key not set. ${
                                 !boot?.authenticated
                                   ? "Sign in to record a job."
@@ -947,6 +1093,63 @@ export default function App() {
                             : "Say who you worked for, what you did and what they paid."}
                     </p>
                   </div>
+                  {guide && !missingVoiceInputKey && (
+                    <div className="voice-guide">
+                      <span>
+                        {draft && !readyToConfirm && response
+                          ? "Current question"
+                          : "Try saying"}
+                      </span>
+                      <p lang={language} dir="auto">
+                        {draft && !readyToConfirm && response
+                          ? response
+                          : "“" +
+                            (readyToConfirm
+                              ? guide.confirm
+                              : payment
+                                ? guide.payment
+                                : draft
+                                  ? guide.correction
+                                  : guide.job) +
+                            "”"}
+                      </p>
+                      <details>
+                        <summary>More voice commands</summary>
+                        <p>
+                          Wait for Listening. Pause after each answer, or tap
+                          the microphone to finish. Review the latest amounts
+                          before confirming.
+                        </p>
+                        <dl>
+                          {[
+                            ["Start a job", guide.job],
+                            ["Correct the bill", guide.correction],
+                            [
+                              "Record a receipt on a selected invoice",
+                              guide.payment,
+                            ],
+                            ["Check dues", guide.dues],
+                            ["Repeat the card", guide.repeat],
+                            ["Confirm this summary", guide.confirm],
+                            ["Cancel the draft", guide.cancel],
+                          ].map(([label, example]) => (
+                            <div key={label}>
+                              <dt>{label}</dt>
+                              <dd lang={language} dir="auto">
+                                {example}
+                              </dd>
+                            </div>
+                          ))}
+                        </dl>
+                      </details>
+                      {language !== "ta-IN" && language !== "en-IN" && (
+                        <small>
+                          Speak in {guide.label.split(" · ").pop()}. Replies are
+                          in English.
+                        </small>
+                      )}
+                    </div>
+                  )}
                   <div className="console-foot">
                     <button
                       disabled={
