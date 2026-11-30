@@ -37,12 +37,34 @@ class Proposal(StrictModel):
     changes: list[Change] = Field(max_length=12)
 
 
-class TurnRequest(StrictModel):
+class DraftTarget(StrictModel):
+    draft_id: str | None = Field(default=None, max_length=80)
+    expected_version: int = Field(ge=0)
+
+
+class TurnRequest(DraftTarget):
     text: str = Field(min_length=1, max_length=2000)
     turn_id: str = Field(min_length=8, max_length=80)
-    expected_version: int = Field(ge=0)
     language: Literal["ta-IN", "en-IN", "hi-IN"] = "ta-IN"
     summary_token: str | None = None
+
+
+class ManualFields(StrictModel):
+    customer: str | None = Field(default=None, max_length=200)
+    service: str | None = Field(default=None, max_length=200)
+    billed: str | None = Field(default=None, pattern=r"^[0-9]{1,8}(\.[0-9]{1,2})?$")
+    received: str | None = Field(default=None, pattern=r"^[0-9]{1,8}(\.[0-9]{1,2})?$")
+    material: str | None = Field(default=None, pattern=r"^[0-9]{1,8}(\.[0-9]{1,2})?$")
+    material_paid: str | None = Field(default=None, pattern=r"^[0-9]{1,8}(\.[0-9]{1,2})?$")
+    method: Literal["cash", "upi", "bank"] | None = None
+    collection_date: str | None = Field(default=None, max_length=32)
+    choice: str | None = Field(default=None, pattern=r"^[1-9][0-9]*$", max_length=6)
+
+
+class ManualRequest(DraftTarget):
+    invoice_id: str | None = Field(default=None, max_length=80)
+    fields: ManualFields
+    language: Literal["ta-IN", "en-IN", "hi-IN"] = "en-IN"
 
 
 class ConfirmRequest(StrictModel):

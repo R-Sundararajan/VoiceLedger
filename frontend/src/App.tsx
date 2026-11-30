@@ -4,39 +4,31 @@ import {
   ArrowRight,
   AudioLines,
   Check,
-  CheckCheck,
-  ChevronDown,
   CircleHelp,
-  Clock3,
   FileText,
-  Headphones,
-  IndianRupee,
   Keyboard,
   LoaderCircle,
   Mic,
-  MoreHorizontal,
-  RotateCcw,
-  ShieldCheck,
-  Sparkles,
   Square,
   Volume2,
   X,
+  Wallet,
+  BookOpen,
+  SlidersHorizontal,
 } from "lucide-react";
 import { VoiceAudio } from "./audio";
+import {
+  ManualForm,
+  LedgerList,
+  InvoiceDetail,
+  money,
+  dateLabel,
+  type Fields,
+  type Data,
+  type Detail,
+  type Invoice,
+} from "./LedgerViews";
 
-type Data = {
-  kind?: string;
-  customer?: string;
-  service?: string;
-  billed_paise?: number;
-  received_paise?: number;
-  material_paise?: number;
-  material_paid_paise?: number;
-  method?: string;
-  collection_date?: string;
-  invoice_due_paise?: number;
-  choices?: { id: string; label: string }[];
-};
 type Draft = {
   id: string;
   version: number;
@@ -49,14 +41,7 @@ type Draft = {
     net_cash_paise: number | null;
   };
 };
-type Record = Data & {
-  invoice_id: string;
-  job_id: string;
-  outstanding_paise: number;
-  margin_paise: number | null;
-  net_cash_paise: number | null;
-  reminder_state: string | null;
-};
+type Record = Invoice;
 type Integration = {
   provider: string;
   state: string;
@@ -95,15 +80,23 @@ type Phase =
   | "saved"
   | "offline"
   | "error";
-const formatMoney = (value: number | undefined | null) =>
-  value == null
-    ? "—"
-    : new Intl.NumberFormat("en-IN", {
-        style: "currency",
-        currency: "INR",
-        maximumFractionDigits: value % 100 ? 2 : 0,
-      }).format(value / 100);
-
+type SaveAttempt = {
+  id: string;
+  expected_version: number;
+  summary_token: string;
+  idempotency_key: string;
+};
+const pendingKey = "voiceledger.pending-confirmation";
+function readAttempt(): SaveAttempt | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(pendingKey) || "null");
+  } catch {
+    return null;
+  }
+}
+function target(draft: Draft | null) {
+  return { draft_id: draft?.id ?? null, expected_version: draft?.version ?? 0 };
+}
 export default function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null),
     [draft, setDraft] = useState<Draft | null>(null);
@@ -122,6 +115,10 @@ export default function App() {
     [token, setToken] = useState(""),
     [level, setLevel] = useState(0),
     [latest, setLatest] = useState<Result | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [attempt, setAttempt] = useState<SaveAttempt | null>(readAttempt);
+  const mutation = useRef(false);
+  const bootstrapRequest = useRef<Promise<Bootstrap> | null>(null);
   const audio = useRef(new VoiceAudio()),
     socket = useRef<WebSocket | null>(null),
     active = useRef(false),
@@ -132,6 +129,7 @@ export default function App() {
   const silence = useRef({ start: 0, lastSpeech: 0, voiced: false }),
     cancelPlayback = useRef<AbortController | null>(null),
     pendingTurn = useRef<object | null>(null);
+  const voiceSaveKey = useRef<string | null>(null);
 
   async function request(path: string, body?: object) {
     const result = await fetch(
@@ -149,26 +147,44 @@ export default function App() {
     );
     const data = await result.json();
     if (!result.ok)
-      throw new Error(data.message || "Unable to complete the request.");
+      throw Object.assign(
+        new Error(data.message || "Unable to complete the request."),
+        { status: result.status, code: data.code },
+      );
     return data;
   }
-  async function refresh() {
+  async function refresh(epoch = actionEpoch.current) {
     const data = await request("/api/state");
+    if (epoch !== actionEpoch.current) return;
+    const previous = state.current.draft;
+    if (
+      previous?.id !== data.draft?.id ||
+      previous?.version !== data.draft?.version
+    ) {
+      setLatest(null);
+      setResponse("");
+    }
+    state.current.draft = data.draft;
     setDraft(data.draft);
     setRecords(data.records);
     setDues(data.dues);
   }
   async function bootstrap() {
     try {
-      const data = await request("/api/bootstrap");
+      bootstrapRequest.current ??= request("/api/bootstrap");
+      const data = await bootstrapRequest.current!;
+      state.current.draft = data.draft;
       setBoot(data);
       setDraft(data.draft || null);
       setRecords(data.records || []);
       setDues(data.dues || []);
       if (data.language) setLanguage(data.language);
+      setPhase((old) => (old === "offline" ? "idle" : old));
     } catch (e) {
       setError((e as Error).message);
       setPhase(navigator.onLine ? "error" : "offline");
+    } finally {
+      bootstrapRequest.current = null;
     }
   }
   useEffect(() => {
@@ -188,7 +204,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     const hidden = () => {
-      if (document.hidden && active.current) {
+      if (document.hidden && (active.current || cancelPlayback.current)) {
         stop();
         setError(
           "The microphone paused because the app went into the background. Tap to resume.",
@@ -202,9 +218,19 @@ export default function App() {
         "Connection lost. Reconnect and review the card before continuing.",
       );
     };
+    const reconnect = () => {
+      void bootstrap();
+      setError(
+        "Reconnected. Review the current draft or check your last save.",
+      );
+    };
+    window.addEventListener("online", reconnect);
+    window.addEventListener("pagehide", stop);
     document.addEventListener("visibilitychange", hidden);
     window.addEventListener("offline", offline);
     return () => {
+      window.removeEventListener("online", reconnect);
+      window.removeEventListener("pagehide", stop);
       document.removeEventListener("visibilitychange", hidden);
       window.removeEventListener("offline", offline);
     };
@@ -212,6 +238,7 @@ export default function App() {
 
   const allReady =
     boot &&
+    ["stt", "nlu", "tts"].every((key) => !!boot.integrations?.[key]) &&
     Object.values(boot.integrations || {}).every((i) =>
       ["ready", "configured"].includes(i.state),
     ) &&
@@ -219,25 +246,20 @@ export default function App() {
       (i) => i.provider === "local",
     ) ||
       boot.local?.state === "ready");
-  const inProgress = !!draft && draft.state !== "saved",
-    saving = phase === "saving",
-    working = ["processing", "speaking", "saving"].includes(phase);
-  const shown =
-      draft?.data ||
-      (savedInvoiceId
-        ? records.find((r) => r.invoice_id === savedInvoiceId)
-        : phase === "saved"
-          ? records[0]
-          : null),
-    displayTotals = draft?.totals || (shown as Record | null);
-  const showSaved = !!shown && !draft;
-
+  const working = ["processing", "speaking", "saving"].includes(phase);
+  const blocked = working || !!attempt || !boot?.authenticated;
+  const saved = savedInvoiceId
+    ? records.find((r) => r.invoice_id === savedInvoiceId)
+    : undefined;
+  const shown = draft?.data || saved;
+  const due = draft ? draft.totals.outstanding_paise : saved?.outstanding_paise;
   function stop() {
     actionEpoch.current += 1;
     active.current = false;
     busy.current = false;
     pendingTurn.current = null;
     cancelPlayback.current?.abort();
+    cancelPlayback.current = null;
     audio.current.stop();
     socket.current?.close();
     socket.current = null;
@@ -260,11 +282,11 @@ export default function App() {
     const header = {
       type: "begin",
       turn_id: crypto.randomUUID(),
-      expected_version:
-        current && current.state !== "saved" ? current.version : 0,
+      ...target(current),
       language: state.current.language,
       summary_token: current?.summary_token,
     };
+    voiceSaveKey.current = current?.summary_token ? header.turn_id : null;
     socket.current.send(JSON.stringify(header));
     pendingTurn.current = header;
     audio.current.muted = false;
@@ -285,19 +307,38 @@ export default function App() {
   }
   async function handleResult(result: Result, epoch = actionEpoch.current) {
     if (epoch !== actionEpoch.current) return;
-    setDraft(result.draft);
+    const current = result.operation ? null : result.draft;
+    state.current.draft = current;
+    setDraft(current);
     setResponse(result.response_text);
     setLatest(result);
+    if (result.response_kind === "summary" || result.operation)
+      setShowText(false);
     if (result.dues) {
+      const wasSpeaking = active.current;
+      stop();
       setDues(result.dues);
       setTab("dues");
+      if (wasSpeaking) await speak(result);
+      return;
     }
     if (result.operation) {
       setSavedInvoiceId(result.operation.invoice_id || null);
-      await refresh();
       setPhase("saved");
-    } else await refresh();
+      await refresh(epoch).catch(() =>
+        setError("Saved. Reconnect to refresh the invoice list."),
+      );
+    } else {
+      setSavedInvoiceId(null);
+    }
     if (epoch !== actionEpoch.current) return;
+    if (!active.current) {
+      setPhase(result.operation ? "saved" : "idle");
+      return;
+    }
+    await speak(result, epoch);
+  }
+  async function speak(result: Result, epoch = actionEpoch.current) {
     setPhase("speaking");
     audio.current.muted = true;
     try {
@@ -308,10 +349,11 @@ export default function App() {
       );
       await new Promise((resolve) => setTimeout(resolve, 350));
       if (epoch !== actionEpoch.current) return;
+      cancelPlayback.current = null;
       if (active.current) beginTurn();
       else setPhase(result.operation ? "saved" : "idle");
     } catch (e) {
-      if ((e as Error).name !== "AbortError") {
+      if (epoch === actionEpoch.current && (e as Error).name !== "AbortError") {
         stop();
         setPhase("error");
         setError((e as Error).message);
@@ -321,7 +363,10 @@ export default function App() {
   async function start() {
     setError("");
     if (!allReady) {
-      setShowModels(true);
+      setError(
+        "Voice is unavailable. Choose Type instead to record the details.",
+      );
+      setShowText(true);
       return;
     }
     if (active.current) {
@@ -329,10 +374,15 @@ export default function App() {
       else stop();
       return;
     }
+    if (mutation.current || working || attempt || !boot?.authenticated) return;
+    setShowText(false);
+    const epoch = ++actionEpoch.current;
+    const device = new VoiceAudio();
+    audio.current = device;
+    active.current = true;
+    setPhase("processing");
     try {
-      const epoch = actionEpoch.current;
-      await audio.current.unlock();
-      await audio.current.capture((chunk, rms) => {
+      await device.capture((chunk, rms) => {
         if (
           !active.current ||
           busy.current ||
@@ -364,7 +414,7 @@ export default function App() {
           finishTurn();
       });
       if (epoch !== actionEpoch.current) {
-        audio.current.stop();
+        device.stop();
         return;
       }
       const ws = new WebSocket(
@@ -380,30 +430,44 @@ export default function App() {
         if (data.type === "ready") beginTurn();
         if (data.type === "processing") setPhase("processing");
         if (data.type === "transcript") setTranscript(data.text);
-        if (data.type === "result") void handleResult(data, epoch);
+        if (data.type === "result") {
+          voiceSaveKey.current = null;
+          void handleResult(data, epoch);
+        }
         if (data.type === "error") {
           stop();
           setPhase("error");
           setError(data.message);
-          void refresh();
+          void refresh().catch(() =>
+            setError("Reconnect to check the current ledger."),
+          );
         }
       };
       ws.onerror = () => {
+        if (epoch !== actionEpoch.current) return;
         stop();
         setPhase("error");
         setError("Voice connection failed. Check your connection and retry.");
       };
       ws.onclose = () => {
-        if (active.current) {
+        if (epoch === actionEpoch.current && active.current) {
           stop();
+          if (voiceSaveKey.current) void checkTurnSave(voiceSaveKey.current);
           setError(
             "Voice session interrupted. Review the card, then tap to reconnect.",
           );
-          void refresh();
+          void refresh().catch(() =>
+            setError("Reconnect to check the current ledger."),
+          );
         }
       };
     } catch (e) {
+      if (epoch !== actionEpoch.current) {
+        device.stop();
+        return;
+      }
       stop();
+      setShowText(true);
       setError(
         (e as Error).name === "NotAllowedError"
           ? "Microphone permission was denied. Allow access in your browser settings, or use text recovery."
@@ -413,7 +477,8 @@ export default function App() {
     }
   }
   async function sendText() {
-    if (!text.trim() || working) return;
+    if (!text.trim() || blocked || mutation.current) return;
+    mutation.current = true;
     stop();
     const epoch = actionEpoch.current;
     setError("");
@@ -422,14 +487,12 @@ export default function App() {
       body = {
         text,
         turn_id: crypto.randomUUID(),
-        expected_version:
-          current && current.state !== "saved" ? current.version : 0,
+        ...target(current),
         language,
         summary_token: current?.summary_token,
       };
     pendingTurn.current = body;
     try {
-      await audio.current.unlock();
       const result = await request("/api/turns", body);
       if (epoch !== actionEpoch.current) {
         await refresh();
@@ -443,224 +506,257 @@ export default function App() {
       if (epoch !== actionEpoch.current) return;
       setError((e as Error).message);
       setPhase("error");
-      await refresh();
+      if (current?.summary_token) {
+        await checkTurnSave(body.turn_id);
+      }
+      await refresh().catch(() => {});
+    } finally {
+      mutation.current = false;
     }
   }
-  async function confirm() {
-    if (!draft?.summary_token) return;
-    stop();
-    setPhase("saving");
-    setError("");
-    const key = crypto.randomUUID();
+  async function checkTurnSave(key: string) {
     try {
-      const result = await request(`/api/drafts/${draft.id}/confirm`, {
-        expected_version: draft.version,
-        summary_token: draft.summary_token,
-        idempotency_key: key,
-      });
-      setSavedInvoiceId(result.operation.invoice_id);
-      await refresh();
-      setPhase("saved");
-      setResponse("Saved securely. The ledger is up to date.");
+      const operation = await request(`/api/operations/${key}`);
+      finishSave(operation.invoice_id);
     } catch (e) {
-      try {
-        const result = await request(`/api/operations/${key}`);
-        setSavedInvoiceId(result.invoice_id);
-        await refresh();
-        setPhase("saved");
-      } catch {
-        setError((e as Error).message);
-        setPhase("error");
-        await refresh();
+      if ((e as { status?: number }).status !== 404) {
+        setError(
+          "Connection interrupted. Check Saved jobs after reconnecting before recording this receipt again.",
+        );
       }
     }
   }
-  async function cancel() {
+  function finishSave(invoiceId: string) {
+    sessionStorage.removeItem(pendingKey);
+    setAttempt(null);
+    setSavedInvoiceId(invoiceId);
+    state.current.draft = null;
+    setDraft(null);
+    setPhase("saved");
+    setResponse("Saved to your ledger.");
+    setShowText(false);
+    setLatest(null);
+    setError("");
+  }
+  async function confirm() {
+    if (mutation.current || (!attempt && !draft?.summary_token)) return;
+    const pending = attempt ?? {
+      id: draft!.id,
+      expected_version: draft!.version,
+      summary_token: draft!.summary_token!,
+      idempotency_key: crypto.randomUUID(),
+    };
+    mutation.current = true;
     stop();
+    setPhase("saving");
+    setError("");
     try {
-      const result = await request("/api/drafts/cancel", {});
+      sessionStorage.setItem(pendingKey, JSON.stringify(pending));
+      setAttempt(pending);
+      const { id, ...body } = pending;
+      const result = await request(`/api/drafts/${id}/confirm`, body);
+      finishSave(result.operation.invoice_id);
+      setRecords(result.records);
+      setDues(result.dues);
+      setDraft(result.draft);
+    } catch (e) {
+      const failure = e as Error & { status?: number };
+      try {
+        const result = await request(
+          `/api/operations/${pending.idempotency_key}`,
+        );
+        finishSave(result.invoice_id);
+      } catch (lookup) {
+        if (
+          (lookup as { status?: number }).status === 404 &&
+          failure.status &&
+          failure.status < 500
+        ) {
+          sessionStorage.removeItem(pendingKey);
+          setAttempt(null);
+          setError(failure.message + " Edit or review the draft again.");
+        } else {
+          setError(
+            "Save status unknown. Reconnect and retry this same confirmation.",
+          );
+        }
+        setPhase("error");
+      }
+      await refresh().catch(() => {});
+    } finally {
+      mutation.current = false;
+    }
+  }
+  async function manual(fields: Fields, invoice?: Invoice) {
+    if (mutation.current || attempt || !boot?.authenticated) return;
+    if (invoice && draft) {
+      stop();
+      setTab("speak");
+      setError("Finish or cancel the current draft before starting a payment.");
+      return;
+    }
+    mutation.current = true;
+    stop();
+    setPhase("processing");
+    setError("");
+    try {
+      const result: Result = await request("/api/drafts/manual", {
+        ...target(state.current.draft),
+        fields,
+        invoice_id: invoice?.invoice_id,
+        language,
+      });
+      await handleResult(result);
+      setTab("speak");
+      setDetail(null);
+      setTranscript("");
+      setText("");
+      setShowText(
+        (!!invoice && !allReady) ||
+          (!invoice && result.draft?.state !== "awaiting_confirmation"),
+      );
+      if (invoice && allReady) await speak(result);
+    } catch (e) {
+      setError((e as Error).message);
+      setPhase("error");
+      await refresh().catch(() => {});
+    } finally {
+      mutation.current = false;
+    }
+  }
+  async function cancel() {
+    if (mutation.current || attempt) return;
+    const current = state.current.draft;
+    const processingVoice = active.current && busy.current;
+    stop();
+    mutation.current = true;
+    try {
+      if (current) await request("/api/drafts/cancel", target(current));
       await refresh();
       setResponse(
-        result.cancelled
-          ? "Card cancelled. No financial records were created from this draft."
-          : "No active card to cancel. Saved records are unchanged.",
+        current
+          ? "Draft cancelled."
+          : processingVoice
+            ? "Session stopped. A submitted turn may still finish. Reopen Record to review it."
+            : "Session stopped.",
       );
-      setTranscript("");
+      setShowText(false);
       setLatest(null);
+      setTranscript("");
+      setText("");
       setSavedInvoiceId(null);
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+      await refresh().catch(() => {});
+    } finally {
+      mutation.current = false;
+    }
+  }
+  function navigate(next: string) {
+    if (mutation.current) return;
+    stop();
+    setTab(next);
+    setDetail(null);
+    setError("");
+    if (boot?.authenticated)
+      void refresh().catch(() => setError("Reconnect to refresh your ledger."));
+  }
+  async function openInvoice(invoice: Invoice) {
+    const epoch = ++actionEpoch.current;
+    try {
+      const result = await request(`/api/invoices/${invoice.invoice_id}`);
+      if (epoch === actionEpoch.current) setDetail(result);
     } catch (e) {
       setError((e as Error).message);
     }
   }
-
+  const payment = draft?.data.kind === "payment";
+  const readyToConfirm = draft?.state === "awaiting_confirmation";
+  const screen =
+    tab === "dues"
+      ? "Money to collect"
+      : tab === "records"
+        ? "Saved jobs"
+        : payment
+          ? "Record payment"
+          : "Record a job";
+  const phaseText = {
+    idle: readyToConfirm ? "Ready to confirm" : "Microphone off",
+    listening: "Listening",
+    processing: "Processing",
+    speaking: "Speaking",
+    saving: "Saving",
+    saved: "Saved",
+    offline: "Offline",
+    error: "Needs attention",
+  }[phase];
+  const tabs = [
+    { key: "speak", name: "Record", Icon: Mic },
+    { key: "dues", name: "Collect", Icon: Wallet },
+    { key: "records", name: "Saved jobs", Icon: BookOpen },
+  ];
   return (
-    <div className={`app-shell${shown ? " has-card" : ""}`}>
-      <aside className="sidebar">
-        <a className="brand" href="/">
-          <span className="brand-mark">
-            <AudioLines size={22} />
-          </span>
-          <span>
-            voice<span className="brand-light">ledger</span>
-            <small>WORK, SPOKEN FOR.</small>
-          </span>
-        </a>
-        <div className="workspace">
-          <span className="avatar">Y</span>
-          <span>
-            Your workspace<small>Independent professional</small>
-          </span>
-          <ChevronDown size={14} />
-        </div>
-        <div className="nav-label">YOUR WORKDAY</div>
-        <nav>
+    <div className="app">
+      <header className="mast">
+        <div className="mast-inner">
+          <a className="brand" href="/">
+            <span>
+              <AudioLines />
+            </span>
+            VoiceLedger
+          </a>
+          <nav aria-label="Workspace">
+            {tabs.map(({ key, name, Icon }) => (
+              <button
+                key={key}
+                aria-current={tab === key ? "page" : undefined}
+                onClick={() => navigate(key)}
+              >
+                <Icon size={17} />
+                {name}
+              </button>
+            ))}
+          </nav>
           <button
-            className={tab === "speak" ? "selected" : ""}
-            onClick={() => setTab("speak")}
-          >
-            <Mic size={19} />
-            Speak & record<span className="keycap">↵</span>
-          </button>
-          <button
-            className={tab === "dues" ? "selected" : ""}
-            onClick={() => setTab("dues")}
-          >
-            <ArrowDownLeft size={19} />
-            Money to collect
-            {dues.length > 0 && <span className="count">{dues.length}</span>}
-          </button>
-          <button
-            className={tab === "records" ? "selected" : ""}
-            onClick={() => setTab("records")}
-          >
-            <FileText size={19} />
-            Saved jobs
-          </button>
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="private-note">
-            <ShieldCheck size={19} />
-            <div>
-              Your business stays yours
-              <small>Local AI. No account required.</small>
-            </div>
-          </div>
-          <button className="help-link" onClick={() => setShowModels(true)}>
-            <CircleHelp size={17} />
-            Connection & help
-            <ArrowRight size={15} />
-          </button>
-          <div className="profile">
-            <span className="profile-avatar">SP</span>
-            <div>
-              Service professional<small>Your personal ledger</small>
-            </div>
-            <MoreHorizontal size={18} />
-          </div>
-        </div>
-      </aside>
-      <main>
-        <header className="topbar">
-          <span className="breadcrumb">
-            Your workspace <span>/</span>{" "}
-            {tab === "speak"
-              ? "Speak & record"
-              : tab === "dues"
-                ? "Money to collect"
-                : "Saved jobs"}
-          </span>
-          <button
-            className={`connection ${allReady ? "online" : ""}`}
+            className="connection"
+            aria-expanded={showModels}
             onClick={() => setShowModels(!showModels)}
           >
-            <span className="status-dot" />
-            {allReady
-              ? "Local AI ready"
-              : boot?.local?.state === "error"
-                ? "Models unavailable"
-                : "Preparing local AI"}
-            <ChevronDown size={13} />
+            <i className={allReady ? "ready" : ""} />
+            {!boot ? "Connecting" : allReady ? "Voice ready" : "Voice status"}
+            <SlidersHorizontal size={14} />
           </button>
-          {(working || active.current) && (
-            <button className="global-stop" onClick={stop}>
-              <Square size={12} />
-              Stop
-            </button>
-          )}
-        </header>
-        <section className="page-heading">
-          <div className="eyebrow">A LITTLE LESS ADMIN. A LOT MORE WORK.</div>
-          <h1>
-            {tab === "speak"
-              ? "Your work. Just say it."
-              : tab === "dues"
-                ? "Good work deserves payment."
-                : "Every job, accounted for."}
-          </h1>
-          <p>
-            {tab === "speak"
-              ? "From a finished job to a clear record. Speak naturally, in your language."
-              : tab === "dues"
-                ? "A clear view of what’s due, connected to the work you completed."
-                : "Your confirmed work and payments, safely kept together."}
-          </p>
-        </section>
+        </div>
+      </header>
+      <main>
         {showModels && (
-          <section className="integration-panel">
-            <div className="panel-title">
-              <span>
-                <ShieldCheck size={17} />
-                Your voice runs on your server
-              </span>
+          <section className="paper model-panel">
+            <div className="section-head">
+              <h2>Voice services</h2>
               <button
-                aria-label="Close model details"
+                aria-label="Close voice services"
                 onClick={() => setShowModels(false)}
               >
-                <X size={18} />
+                <X size={16} />
               </button>
             </div>
-            <p>
-              The first start downloads and verifies public models. You can keep
-              this screen open while they initialize. No API key is needed.
-            </p>
-            <div className="model-grid">
-              {["stt", "nlu", "tts"].map((key, i) => {
-                const item = boot?.integrations?.[key];
-                return (
-                  <div key={key}>
-                    <span>
-                      {
-                        [
-                          "Speech recognition",
-                          "Understanding",
-                          "Natural speech",
-                        ][i]
-                      }
-                    </span>
-                    <strong>
-                      {item?.state === "missing_key"
-                        ? "Optional key not set"
-                        : item?.state || "Connecting"}
-                    </strong>
-                    <small>
-                      {item?.provider === "local"
-                        ? "Local model"
-                        : item?.provider}
-                      {item?.percent != null ? ` · ${item.percent}%` : ""}
-                    </small>
-                  </div>
-                );
-              })}
-            </div>
-            <small>
-              For microphone access, use localhost or trusted HTTPS. Phone and
-              browser behavior depends on device permissions.
-            </small>
+            {["stt", "nlu", "tts"].map((role, i) => (
+              <p key={role}>
+                <span>
+                  {["Speech recognition", "Interpreter", "Speech playback"][i]}
+                </span>
+                <strong>
+                  {boot?.integrations?.[role]?.provider} ·{" "}
+                  {boot?.integrations?.[role]?.state || "Connecting"}
+                </strong>
+              </p>
+            ))}
           </section>
         )}
         {boot?.login_required && !boot.authenticated && (
           <form
-            className="login"
+            className="paper login"
             onSubmit={async (e) => {
               e.preventDefault();
               try {
@@ -672,469 +768,386 @@ export default function App() {
               }
             }}
           >
-            <h2>Open your workspace</h2>
-            <p>
-              Enter the private owner access token configured on your server.
-            </p>
-            <input
-              type="password"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              autoComplete="current-password"
-              aria-label="Owner access token"
-            />
-            <button className="primary">Sign in</button>
+            <label>
+              Owner access token
+              <input
+                type="password"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                autoComplete="current-password"
+              />
+            </label>
+            <button>Sign in</button>
           </form>
         )}
+        <div className="page-title">
+          <div>
+            <p className="label">
+              <span className="rule" />
+              Field ledger
+            </p>
+            <h1>{screen}</h1>
+          </div>
+          <span className="dateline">
+            {new Intl.DateTimeFormat("en-IN", {
+              weekday: "short",
+              day: "numeric",
+              month: "long",
+              timeZone: "Asia/Kolkata",
+            }).format(new Date())}
+          </span>
+        </div>
         {error && (
-          <div role="alert" className="error-banner">
+          <div role="alert" className="error">
             <CircleHelp size={18} />
             <span>{error}</span>
-            <button onClick={() => setError("")} aria-label="Dismiss error">
+            <button aria-label="Dismiss message" onClick={() => setError("")}>
               <X size={16} />
             </button>
           </div>
         )}
+        {!boot && error && (
+          <button onClick={() => void bootstrap()}>Reconnect</button>
+        )}
+        {attempt && (
+          <div className="notice" role="status">
+            Confirmation pending{" "}
+            <button
+              disabled={phase === "saving"}
+              onClick={() => void confirm()}
+            >
+              Retry same save
+            </button>
+          </div>
+        )}
         {tab === "speak" ? (
-          <div className="work-grid">
-            <div className="conversation-column">
-              <section className={`voice-panel phase-${phase}`}>
-                <div className="panel-eyebrow">
-                  <span className="tiny-dot" />
-                  YOUR VOICE ASSISTANT
-                </div>
-                <label className="language-picker">
-                  <select
-                    aria-label="Conversation language"
-                    value={language}
-                    onChange={(e) => {
-                      stop();
-                      setLanguage(e.target.value);
-                    }}
-                  >
-                    <option value="ta-IN">தமிழ் + English</option>
-                    <option value="en-IN">English (India)</option>
-                  </select>
-                  <ChevronDown size={13} />
-                </label>
-                <div className="voice-orbit">
-                  <div className="orbit orbit-one" />
-                  <div className="orbit orbit-two" />
-                  <button
-                    className="mic-button"
-                    onClick={() => void start()}
-                    disabled={working && !active.current}
-                    aria-label={
-                      phase === "listening"
-                        ? "Finish utterance"
-                        : "Start voice session"
-                    }
-                  >
-                    {phase === "listening" ? (
-                      <AudioLines size={37} />
-                    ) : working ? (
-                      <LoaderCircle className="spin" size={33} />
-                    ) : (
-                      <Mic size={35} />
-                    )}
-                  </button>
-                  <span className="orbit-spark">
-                    <Sparkles size={16} />
-                  </span>
-                </div>
-                <h2>
-                  {phase === "listening"
-                    ? "I’m listening."
-                    : phase === "processing"
-                      ? "Making sense of your words…"
-                      : phase === "speaking"
-                        ? "Here’s what I heard."
-                        : saving
-                          ? "Saving your record…"
-                          : phase === "saved"
-                            ? "All recorded. Nicely done."
-                            : "Tell me about your work."}
-                </h2>
-                <p className="voice-description">
-                  {phase === "listening"
-                    ? "Speak naturally. Pause when you’re finished."
-                    : phase === "speaking"
-                      ? "Listening pauses while the assistant speaks."
-                      : phase === "processing"
-                        ? "Your card updates after the details are validated."
-                        : "Tap the microphone and describe a completed job.\nWe’ll work out the details together."}
-                </p>
-                <div className="waveform" aria-hidden="true">
-                  {Array.from({ length: 35 }, (_, i) => (
-                    <span
-                      key={i}
-                      style={{
-                        height: `${phase === "listening" ? 6 + level * 55 * (0.4 + Math.sin(i * 1.9) ** 2) : 4 + Math.sin(i * 0.8) ** 2 * 13}px`,
-                        opacity: phase === "listening" ? 1 : 0.35,
-                      }}
-                    />
-                  ))}
-                </div>
-                <div className="voice-footer">
-                  {active.current || working ? (
-                    <>
-                      <button className="quiet-button" onClick={stop}>
-                        <Square size={13} />
-                        Stop session
-                      </button>
-                      <span className="listening-indicator">
-                        {phase === "listening"
-                          ? "Tap mic to finish"
-                          : "Session active"}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="tap-label">ONE TAP TO GET STARTED</span>
-                      <span className="voice-secure">
-                        <ShieldCheck size={13} />
-                        Private by design
-                      </span>
-                    </>
-                  )}
-                </div>
-              </section>
-              <section className="prompt-box">
-                <div className="prompt-icon">
-                  <Volume2 size={17} />
-                </div>
-                <div>
-                  <span>
-                    {response ? "ASSISTANT" : "TRY SAYING SOMETHING LIKE"}
-                  </span>
-                  <p>
-                    {response ||
-                      "“Finished a repair for Meena. The bill was 1,200. She paid 800 in cash.”"}
-                  </p>
-                  {response && latest && (
-                    <button
-                      className="repeat"
-                      onClick={() => void handleResult(latest)}
-                      disabled={working}
-                    >
-                      <RotateCcw size={12} />
-                      Hear again
-                    </button>
-                  )}
-                </div>
-              </section>
-              {transcript && (
-                <div className="transcript">
-                  <span>YOU SAID</span>
-                  <p>{transcript}</p>
-                </div>
-              )}
-              <div className="text-recovery">
-                <button onClick={() => setShowText(!showText)}>
-                  <Keyboard size={16} />
-                  {showText
-                    ? "Close text recovery"
-                    : "Prefer to type? Open text recovery"}
-                  <ChevronDown size={14} />
-                </button>
-                {showText && (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void sendText();
-                    }}
-                  >
-                    <textarea
-                      value={text}
-                      onChange={(e) => setText(e.target.value)}
-                      maxLength={2000}
-                      placeholder="Describe the job or correct a detail…"
-                      aria-label="Text recovery input"
-                    />
-                    <button
-                      className="primary"
-                      disabled={working || !text.trim() || !allReady}
-                    >
-                      Send
-                      <ArrowRight size={15} />
-                    </button>
-                  </form>
-                )}
-              </div>
-              <div className="gentle-note">
-                <Headphones size={16} />
-                <span>
-                  A quiet spot helps. You can correct any detail before saving.
-                </span>
-              </div>
-            </div>
-            <aside className="card-column">
-              <section className="job-card">
-                <div className="card-header">
-                  <div>
-                    <span className="card-icon">
-                      <FileText size={18} />
+          <>
+            <div className="workspace">
+              <div className="capture-column">
+                <section
+                  className={`capture phase-${phase} ${readyToConfirm ? "reviewing" : ""}`}
+                >
+                  <div className="capture-head">
+                    <span className="status" role="status">
+                      <i />
+                      {phaseText}
                     </span>
-                    <h2>
-                      {shown?.kind === "payment"
-                        ? "Payment card"
-                        : "Your job card"}
-                    </h2>
+                    <select
+                      aria-label="Conversation language"
+                      value={language}
+                      onChange={(e) => {
+                        stop();
+                        setLanguage(e.target.value);
+                      }}
+                    >
+                      <option value="ta-IN">தமிழ் + English</option>
+                      <option value="en-IN">English (India)</option>
+                    </select>
                   </div>
-                  <span
-                    className={`draft-badge ${showSaved ? "is-saved" : ""}`}
-                  >
-                    {showSaved ? <Check size={11} /> : <span />}
-                    {showSaved ? "Saved" : "Draft"}
-                  </span>
-                </div>
-                <div className="card-content">
-                  <div className="customer-field">
-                    <label>CUSTOMER</label>
-                    <h3>
-                      {shown?.customer || "Waiting for your first words"}
-                      {shown?.customer && <CheckCheck size={17} />}
-                    </h3>
+                  <div className="console">
+                    <div
+                      className="mic-frame"
+                      style={
+                        {
+                          "--level": phase === "listening" ? level : 0,
+                        } as React.CSSProperties
+                      }
+                    >
+                      <button
+                        className="mic"
+                        aria-label={
+                          phase === "listening"
+                            ? "Finish utterance"
+                            : "Start microphone"
+                        }
+                        onClick={() => void start()}
+                        disabled={
+                          (!active.current && blocked) || phase === "speaking"
+                        }
+                      >
+                        {phase === "listening" ? (
+                          <AudioLines />
+                        ) : phase === "speaking" ? (
+                          <Volume2 />
+                        ) : working ? (
+                          <LoaderCircle />
+                        ) : (
+                          <Mic />
+                        )}
+                      </button>
+                    </div>
+                    <h2>
+                      {phase === "listening"
+                        ? "Tell me about the job"
+                        : phase === "speaking"
+                          ? "Reading your card"
+                          : phase === "processing"
+                            ? "Preparing your card"
+                            : readyToConfirm
+                              ? "Review your draft"
+                              : payment
+                                ? "Record this receipt"
+                                : "Tap to speak"}
+                    </h2>
                     <p>
-                      {shown?.service ||
-                        "Your work details will appear here as you speak."}
+                      {payment
+                        ? [draft?.data.customer, draft?.data.service]
+                            .filter(Boolean)
+                            .join(" · ")
+                        : readyToConfirm
+                          ? "Check the details before you save."
+                          : "Say who you worked for, what you did and what they paid."}
                     </p>
                   </div>
-                  <div className="card-divider" />
-                  <div className="financial-row">
-                    <span>Billed amount</span>
-                    <strong
-                      className={shown?.billed_paise == null ? "unknown" : ""}
+                  <div className="console-foot">
+                    <button
+                      disabled={mutation.current || !!attempt}
+                      aria-expanded={showText}
+                      onClick={() => {
+                        stop();
+                        setShowText(!showText);
+                      }}
                     >
-                      {formatMoney(shown?.billed_paise)}
-                    </strong>
+                      <Keyboard size={17} />{" "}
+                      {showText ? "Close entry" : "Type instead"}
+                    </button>
+                    {(active.current || phase === "speaking") && (
+                      <button onClick={stop}>
+                        <Square size={14} /> Stop
+                      </button>
+                    )}
+                    {(active.current || draft) && (
+                      <button
+                        disabled={mutation.current || !!attempt}
+                        onClick={() => void cancel()}
+                      >
+                        <X size={15} /> Cancel
+                      </button>
+                    )}
                   </div>
-                  <div className="financial-row">
-                    <span>
-                      Payment received{" "}
-                      {shown?.method && <em>{shown.method.toUpperCase()}</em>}
-                    </span>
-                    <strong
-                      className={shown?.received_paise == null ? "unknown" : ""}
-                    >
-                      {formatMoney(shown?.received_paise)}
-                    </strong>
-                  </div>
-                  <div className="financial-row">
-                    <span>Material expense</span>
-                    <strong
-                      className={shown?.material_paise == null ? "unknown" : ""}
-                    >
-                      {formatMoney(shown?.material_paise)}
-                    </strong>
-                  </div>
-                  <div className="due-box">
-                    <span>
-                      <span className="due-dot" />
-                      Still to collect
-                    </span>
-                    <strong>
-                      {formatMoney(displayTotals?.outstanding_paise)}
-                    </strong>
-                  </div>
-                  <div className="collection-date">
-                    <Clock3 size={14} />
-                    <span>
-                      {shown?.collection_date
-                        ? `Collection · ${new Date(shown.collection_date + "T12:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`
-                        : "Collection date not yet known"}
-                    </span>
-                  </div>
-                  <div className="card-divider" />
-                  <div className="financial-row subtle">
-                    <span>Margin before other costs</span>
-                    <strong>{formatMoney(displayTotals?.margin_paise)}</strong>
-                  </div>
-                  <div className="financial-row subtle">
-                    <span>Cash after material payments</span>
-                    <strong>
-                      {formatMoney(displayTotals?.net_cash_paise)}
-                    </strong>
-                  </div>
-                  {shown?.material_paise != null &&
-                    shown?.material_paid_paise == null && (
-                      <p className="cash-note">
-                        Material payment is unknown, so net cash stays unknown.
+                </section>
+                {showText && (
+                  <section className="paper entry">
+                    <ManualForm
+                      key={`${draft?.id}-${draft?.version}`}
+                      data={draft?.data}
+                      disabled={blocked}
+                      onReview={(fields) => void manual(fields)}
+                    />
+                    <details>
+                      <summary>Type a conversation turn</summary>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void sendText();
+                        }}
+                      >
+                        <label>
+                          Message
+                          <textarea
+                            value={text}
+                            maxLength={2000}
+                            onChange={(e) => setText(e.target.value)}
+                          />
+                        </label>
+                        <button disabled={blocked || !text.trim()}>
+                          Send message
+                        </button>
+                      </form>
+                    </details>
+                  </section>
+                )}
+                {(response || transcript) && (
+                  <section className="paper reply" aria-live="polite">
+                    {transcript && (
+                      <p>
+                        <strong>You</strong> {transcript}
                       </p>
                     )}
-                  {draft?.data.choices && (
-                    <div className="choices">
-                      {draft.data.choices.map((c, i) => (
-                        <div key={c.id}>
-                          {i + 1}. {c.label}
-                        </div>
-                      ))}
+                    {response && <p>{response}</p>}
+                    {latest && (
+                      <button
+                        disabled={
+                          blocked ||
+                          active.current ||
+                          !(
+                            boot?.integrations?.tts &&
+                            ["configured", "ready"].includes(
+                              boot.integrations.tts.state,
+                            )
+                          )
+                        }
+                        onClick={() => void speak(latest)}
+                      >
+                        <Volume2 size={15} /> Hear again
+                      </button>
+                    )}
+                  </section>
+                )}
+              </div>
+              <section className="paper card">
+                <div className="section-head">
+                  <h2>
+                    <FileText size={19} />
+                    {payment ? "Payment card" : "Job card"}
+                  </h2>
+                  <span className="chip">
+                    {saved && !draft ? "Saved" : draft ? "Draft" : "Preview"}
+                  </span>
+                </div>
+                <div className="identity">
+                  <span className="label">Customer</span>
+                  <h3>{shown?.customer || "Customer name"}</h3>
+                  <p>{shown?.service || "Work completed"}</p>
+                  {payment && draft?.data.invoice_id && (
+                    <small>
+                      #{draft.data.invoice_id.slice(0, 8)} ·{" "}
+                      {dateLabel(draft.data.completed_date)}
+                    </small>
+                  )}
+                </div>
+                <dl>
+                  {payment && (
+                    <div>
+                      <dt>Original bill</dt>
+                      <dd>{money(shown?.invoice_billed_paise)}</dd>
                     </div>
                   )}
-                </div>
-                <div className="card-bottom">
-                  {draft?.state === "awaiting_confirmation" ? (
-                    <>
-                      <button
-                        className="primary confirm-button"
-                        onClick={() => void confirm()}
-                        disabled={working}
-                      >
-                        <Check size={16} />
-                        Confirm & save
-                      </button>
-                      <span>Or confirm naturally with your voice.</span>
-                    </>
-                  ) : (
-                    <p>
-                      <ShieldCheck size={15} />
-                      {showSaved
-                        ? "Saved to your persistent ledger."
-                        : "Nothing is saved until you confirm."}
-                    </p>
-                  )}
-                  {inProgress && (
-                    <button
-                      className="cancel-draft"
-                      onClick={() => void cancel()}
-                    >
-                      <X size={12} />
-                      Cancel card
-                    </button>
-                  )}
-                </div>
-              </section>
-              <div className="how-it-works">
-                <span>AS SIMPLE AS A CONVERSATION</span>
-                <div>
-                  <span>1</span>
-                  <p>Say what you did</p>
-                </div>
-                <div>
-                  <span>2</span>
-                  <p>Clarify or correct a detail</p>
-                </div>
-                <div>
-                  <span>3</span>
-                  <p>Confirm. You’re done.</p>
-                </div>
-              </div>
-            </aside>
-          </div>
-        ) : (
-          <section className="records-panel">
-            <div className="records-heading">
-              <h2>
-                {tab === "dues"
-                  ? `${dues.length} outstanding ${dues.length === 1 ? "invoice" : "invoices"}`
-                  : `${records.length} saved ${records.length === 1 ? "job" : "jobs"}`}
-              </h2>
-              <span>
-                {formatMoney(
-                  (tab === "dues" ? dues : records).reduce(
-                    (sum, r) =>
-                      sum +
-                      (tab === "dues"
-                        ? r.outstanding_paise
-                        : r.billed_paise || 0),
-                    0,
-                  ),
-                )}
-              </span>
-            </div>
-            {(tab === "dues" ? dues : records).length === 0 ? (
-              <div className="empty-records">
-                <span>
-                  <CheckCheck size={29} />
-                </span>
-                <h3>
-                  {tab === "dues"
-                    ? "A clean slate."
-                    : "Your work belongs here."}
-                </h3>
-                <p>
-                  {tab === "dues"
-                    ? "Outstanding payments will appear after a confirmed job."
-                    : "Describe your first completed job to create a record."}
-                </p>
-                <button onClick={() => setTab("speak")}>
-                  Record a job
-                  <ArrowRight size={15} />
-                </button>
-              </div>
-            ) : (
-              (tab === "dues" ? dues : records).map((r) => (
-                <article className="saved-row" key={r.invoice_id}>
-                  <span className="customer-avatar">
-                    {r.customer?.slice(0, 1)}
-                  </span>
                   <div>
-                    <h3>{r.customer}</h3>
-                    <p>
-                      {r.service} ·{" "}
-                      {r.collection_date || "Collection date unknown"}
-                    </p>
-                  </div>
-                  <div className="row-amount">
-                    <strong>
-                      {formatMoney(
-                        tab === "dues" ? r.outstanding_paise : r.billed_paise,
+                    <dt>{payment ? "Balance before receipt" : "Bill"}</dt>
+                    <dd>
+                      {money(
+                        payment
+                          ? shown?.invoice_due_paise
+                          : shown?.billed_paise,
                       )}
-                    </strong>
-                    <small>
-                      {r.outstanding_paise === 0
-                        ? "Paid in full"
-                        : `${formatMoney(r.received_paise)} received`}
-                    </small>
+                    </dd>
                   </div>
+                  <div>
+                    <dt>{payment ? "This receipt" : "Received"}</dt>
+                    <dd>{money(shown?.received_paise)}</dd>
+                  </div>
+                  <div className="balance">
+                    <dt>
+                      {payment ? "Due after receipt" : "Still to collect"}
+                    </dt>
+                    <dd>{money(due)}</dd>
+                  </div>
+                </dl>
+                {shown?.collection_date && (
+                  <p>Collect on {dateLabel(shown.collection_date)}</p>
+                )}
+                {shown?.material_paise != null && (
+                  <p>
+                    Materials {money(shown.material_paise)} · Paid{" "}
+                    {money(shown.material_paid_paise)}
+                  </p>
+                )}
+                {draft?.data.choices?.map((c, i) => (
                   <button
-                    aria-label={`Record payment for ${r.customer}`}
+                    key={c.id}
+                    disabled={blocked}
+                    onClick={() => void manual({ choice: String(i + 1) })}
+                  >
+                    {i + 1}. {c.label}
+                  </button>
+                ))}
+                {readyToConfirm && !showText ? (
+                  <button
+                    className="primary"
+                    disabled={blocked}
+                    onClick={() => void confirm()}
+                  >
+                    <Check size={17} /> Confirm and save
+                  </button>
+                ) : (
+                  <p className="card-note">
+                    <FileText size={15} />
+                    {saved && !draft
+                      ? "Saved to your ledger"
+                      : "Review and confirm before saving."}
+                  </p>
+                )}
+                {draft && (
+                  <button
+                    className="link"
+                    disabled={blocked}
                     onClick={() => {
-                      setTab("speak");
-                      setResponse(
-                        `Tell me about the payment received from ${r.customer}.`,
-                      );
-                      void start();
+                      stop();
+                      setShowText(true);
                     }}
                   >
-                    <Mic size={18} />
+                    Edit details
                   </button>
-                </article>
-              ))
-            )}
-          </section>
+                )}
+                {saved && !draft && (
+                  <button
+                    onClick={() => {
+                      navigate("records");
+                      void openInvoice(saved);
+                    }}
+                  >
+                    View saved invoice <ArrowRight size={15} />
+                  </button>
+                )}
+              </section>
+            </div>
+            <div className="jump-grid">
+              {[
+                {
+                  key: "dues",
+                  name: "Money to collect",
+                  count: dues.length,
+                  unit: "open invoices",
+                  Icon: ArrowDownLeft,
+                },
+                {
+                  key: "records",
+                  name: "Saved jobs",
+                  count: records.length,
+                  unit: "confirmed jobs",
+                  Icon: BookOpen,
+                },
+              ].map(({ key, name, count, unit, Icon }) => (
+                <button
+                  key={key}
+                  className="jump"
+                  onClick={() => navigate(key)}
+                >
+                  <span className="tile-icon">
+                    <Icon size={22} />
+                  </span>
+                  <span>
+                    <strong>{name}</strong>
+                    <small>
+                      {boot?.authenticated
+                        ? count + " " + unit
+                        : "Loading ledger"}
+                    </small>
+                  </span>
+                  <ArrowRight size={19} />
+                </button>
+              ))}
+            </div>
+          </>
+        ) : detail && tab === "records" ? (
+          <InvoiceDetail
+            item={detail}
+            close={() => setDetail(null)}
+            pay={() => void manual({}, detail)}
+            disabled={blocked}
+          />
+        ) : (
+          <LedgerList
+            key={tab}
+            collection={tab === "dues"}
+            rows={tab === "dues" ? dues : records}
+            pay={(r) => void manual({}, r)}
+            detail={(r) => void openInvoice(r)}
+            disabled={blocked}
+          />
         )}
-        <footer className="page-footer">
-          <span>Made for the way you work. · Built with Llama.</span>
-          <span>
-            <ShieldCheck size={12} />
-            You’re always in control of what gets saved.
-          </span>
-        </footer>
       </main>
-      <nav className="mobile-nav">
-        <button
-          className={tab === "speak" ? "selected" : ""}
-          onClick={() => setTab("speak")}
-        >
-          <Mic size={20} />
-          Speak
-        </button>
-        <button
-          className={tab === "dues" ? "selected" : ""}
-          onClick={() => setTab("dues")}
-        >
-          <IndianRupee size={20} />
-          Collect
-        </button>
-        <button
-          className={tab === "records" ? "selected" : ""}
-          onClick={() => setTab("records")}
-        >
-          <FileText size={20} />
-          Jobs
-        </button>
-      </nav>
     </div>
   );
 }

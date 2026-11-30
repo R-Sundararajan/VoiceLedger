@@ -59,14 +59,9 @@ def totals(data: dict):
             "material_paid_paise",
         )
     )
+    base = data.get("invoice_due_paise") if data.get("kind") == "payment" else billed
     return {
-        "outstanding_paise": (
-            data.get("invoice_due_paise", 0) - received
-            if data.get("kind") == "payment" and received is not None
-            else billed - received
-            if billed is not None and received is not None
-            else None
-        ),
+        "outstanding_paise": base - received if base is not None and received is not None else None,
         "margin_paise": billed - incurred
         if billed is not None and incurred is not None
         else None,
@@ -111,70 +106,71 @@ class Ledger:
             "summary_token": draft.summary_token,
         }
 
-    def invoices(self, session, business, include_settled=False):
-        rows = session.execute(
-            select(Invoice, Job, Customer)
-            .join(Job, Invoice.job_id == Job.id)
-            .join(Customer, Job.customer_id == Customer.id)
-            .where(
-                Invoice.business_id == business,
-                Job.business_id == business,
-                Customer.business_id == business,
-            )
-            .order_by(Job.completed_date.desc())
-        ).all()
-        result = []
-        for invoice, job, customer in rows:
-            received = session.scalar(
-                select(func.coalesce(func.sum(Payment.amount_paise), 0)).where(
-                    Payment.invoice_id == invoice.id, Payment.business_id == business
-                )
-            )
-            reminder = session.get(Reminder, invoice.id)
-            expense = session.scalar(
-                select(Expense).where(
-                    Expense.job_id == job.id, Expense.business_id == business
-                )
-            )
-            data = {
-                "invoice_id": invoice.id,
-                "job_id": job.id,
-                "customer_id": customer.id,
-                "customer": customer.name,
-                "service": job.service,
-                "completed_date": job.completed_date,
-                "billed_paise": invoice.billed_paise,
-                "received_paise": received,
-                "outstanding_paise": invoice.billed_paise - received,
-                "material_paise": expense.incurred_paise if expense else None,
-                "material_paid_paise": expense.paid_paise if expense else None,
-                "collection_date": reminder.due_date if reminder else None,
-                "reminder_state": reminder.state if reminder else None,
-            }
-            data.update(totals(data))
-            if include_settled or data["outstanding_paise"] > 0:
-                result.append(data)
-        return result
+    def invoice_query(self, business, *, invoice_id=None, customer_name=None, details=True):
+        received = (
+            select(func.coalesce(func.sum(Payment.amount_paise), 0))
+            .where(Payment.invoice_id == Invoice.id, Payment.business_id == business)
+            .correlate(Invoice).scalar_subquery()
+        )
+        balance = Invoice.billed_paise - received
+        query = (select(Customer.name.label("customer"), Job.service, balance.label("outstanding_paise"))
+                 .select_from(Invoice)
+                 .join(Job, Job.id == Invoice.job_id)
+                 .join(Customer, Customer.id == Job.customer_id)
+                 .where(Invoice.business_id == business, Job.business_id == business,
+                        Customer.business_id == business))
+        if invoice_id is not None:
+            query = query.where(Invoice.id == invoice_id)
+        if customer_name is not None:
+            query = query.where(Customer.normalized_name == normalized(customer_name))
+        if details:
+            query = (query.add_columns(
+                Invoice.id.label("invoice_id"), Job.id.label("job_id"),
+                Customer.id.label("customer_id"), Job.completed_date,
+                Invoice.billed_paise, received.label("received_paise"),
+                Expense.incurred_paise.label("material_paise"),
+                Expense.paid_paise.label("material_paid_paise"),
+                Reminder.due_date.label("collection_date"), Reminder.state.label("reminder_state"))
+                .outerjoin(Expense, (Expense.job_id == Job.id) & (Expense.business_id == business))
+                .outerjoin(Reminder, (Reminder.invoice_id == Invoice.id) & (Reminder.business_id == business)))
+        return query.order_by(Job.completed_date.desc(), Invoice.id), balance
+
+    def invoices(self, session, business, include_settled=False, **filters):
+        query, balance = self.invoice_query(business, **filters)
+        if not include_settled:
+            query = query.where(balance > 0)
+        return [{**row, **totals(row)} for row in session.execute(query).mappings()]
+
+    def detail(self, business, invoice_id):
+        with self.db.session() as session:
+            rows = self.invoices(session, business, True, invoice_id=invoice_id)
+            if not rows:
+                raise DomainError("Invoice not found.", "not_found", 404)
+            history = session.execute(
+                select(Payment.id, Payment.amount_paise, Payment.method, Payment.recorded_at)
+                .where(Payment.business_id == business, Payment.invoice_id == invoice_id)
+                .order_by(Payment.recorded_at, Payment.id)
+            ).mappings()
+            return {**rows[0], "payments": [dict(row) for row in history]}
 
     def state(self, business, sid):
         with self.db.session() as session:
+            records = self.invoices(session, business, True)
             return {
                 "draft": self.snapshot(self.active(session, business, sid)),
-                "records": self.invoices(session, business, True),
-                "dues": self.invoices(session, business),
+                "records": records,
+                "dues": [row for row in records if row["outstanding_paise"] > 0],
             }
 
-    def context(self, business, sid):
-        state = self.state(business, sid)
-        candidates = [
-            {key: row[key] for key in ("customer", "service", "outstanding_paise")}
-            for row in state["dues"][:5]
-        ]
-        safe_draft = (
-            {key: state["draft"][key] for key in ("version", "state", "data")}
-            if state["draft"]
-            else None
-        )
+    def context(self, business, sid, target=None):
+        with self.db.session() as session:
+            draft = self.active(session, business, sid)
+            if target is not None:
+                self.check_target(draft, target)
+            safe_draft = ({"version": draft.version, "state": draft.state, "data": draft.data}
+                          if draft else None)
+            query, balance = self.invoice_query(business, details=False)
+            candidates = [dict(row) for row in session.execute(query.where(balance > 0).limit(5)).mappings()]
         data = safe_draft["data"] if safe_draft else {}
         pending = (
             "received"
@@ -236,12 +232,7 @@ class Ledger:
                     )
                 return prior.result
             draft = self.active(session, business, sid)
-            if request.expected_version != (draft.version if draft else 0):
-                raise DomainError(
-                    "The card changed. Review the latest information before continuing.",
-                    "stale_draft",
-                    409,
-                )
+            self.check_target(draft, request)
             language = request.language
             result = {
                 "draft": None,
@@ -416,21 +407,7 @@ class Ledger:
                     if errors
                     else self.next_question(session, business, data, language)
                 )
-                draft.version += 1
-                draft.data = data
-                draft.summary_token, draft.summary_expires = None, None
-                if question:
-                    draft.state = "clarifying"
-                    result["response_text"] = question
-                else:
-                    draft.state = "awaiting_confirmation"
-                    draft.summary_token, draft.summary_expires = (
-                        secrets.token_urlsafe(32),
-                        self.clock() + 300,
-                    )
-                    result["response_text"] = self.summary(data, language)
-                    result["response_kind"] = "summary"
-                result["draft"] = self.snapshot(draft)
+                result.update(self.review(draft, data, question, language))
             if result["draft"] is None and draft and draft.state not in ("cancelled",):
                 result["draft"] = self.snapshot(draft)
             session.add(
@@ -445,6 +422,69 @@ class Ledger:
                 )
             )
             return result
+
+    @staticmethod
+    def check_target(draft, target):
+        if (target.draft_id, target.expected_version) != (
+            (draft.id, draft.version) if draft else (None, 0)
+        ):
+            raise DomainError("The draft changed. Review the current card.", "stale_draft", 409)
+
+    def review(self, draft, data, question, language):
+        draft.data = data
+        draft.version += 1
+        draft.state = "clarifying" if question else "awaiting_confirmation"
+        draft.summary_token = None if question else secrets.token_urlsafe(32)
+        draft.summary_expires = None if question else self.clock() + 300
+        return {"draft": self.snapshot(draft), "language": language,
+                "response_text": question or self.summary(data, language),
+                "response_kind": "clarification" if question else "summary"}
+
+    def manual(self, business, sid, request):
+        reference = datetime.fromtimestamp(self.clock(), ZoneInfo("Asia/Kolkata")).date()
+        with self.db.session(write=True) as session:
+            draft = self.active(session, business, sid)
+            self.check_target(draft, request)
+            if draft is None:
+                draft = Draft(id=uid(), business_id=business, session_id=sid, version=0,
+                              created_at=self.clock(), state="collecting",
+                              data={"kind": "payment" if request.invoice_id else "job",
+                                    "completed_date": reference.isoformat()})
+                session.add(draft)
+            data = dict(draft.data)
+            if request.invoice_id:
+                if data["kind"] != "payment" or data.get("invoice_id") not in (None, request.invoice_id):
+                    raise DomainError("Finish or cancel the current draft first.", "stale_draft", 409)
+                rows = self.invoices(session, business, invoice_id=request.invoice_id)
+                if not rows:
+                    raise DomainError("Open invoice not found.", "not_found", 404)
+                data.update(customer=rows[0]["customer"], invoice_id=request.invoice_id,
+                            locked_invoice_id=request.invoice_id)
+                data.pop("choices", None)
+            try:
+                for field, value in request.fields.model_dump(exclude_unset=True).items():
+                    self.patch(data, field, value, reference)
+            except InvalidFact as exc:
+                raise DomainError(str(exc)) from exc
+            self.validate_values(data)
+            question = self.next_question(session, business, data, request.language)
+            if data["kind"] == "payment" and question and data.get("invoice_id") and data.get("service"):
+                question = self.invoice_label(data) + ". " + question
+            return self.review(draft, data, question, request.language)
+
+    def cancel(self, business, sid, target):
+        with self.db.session(write=True) as session:
+            draft = self.active(session, business, sid)
+            self.check_target(draft, target)
+            if not draft:
+                raise DomainError("No active draft.", "not_found", 404)
+            draft.state, draft.summary_token, draft.summary_expires = "cancelled", None, None
+            draft.version += 1
+            return {"cancelled": True, "draft": None}
+
+    @staticmethod
+    def invoice_label(data):
+        return f"{data['customer']}, {data.get('service', 'invoice')}, {data.get('completed_date', '')}, #{data['invoice_id'][:8]}"
 
     def patch(self, data, field, value, reference):
         mapping = {
@@ -466,6 +506,8 @@ class Ledger:
             raise InvalidFact(
                 "A payment updates an existing invoice; finish it before describing another job."
             )
+        if data.get("locked_invoice_id") and field == "choice":
+            raise InvalidFact("The invoice is already selected.")
         if field == "choice":
             choices = data.get("choices", [])
             words = normalized(value or "")
@@ -491,7 +533,16 @@ class Ledger:
             ] = selected["id"]
             data.pop("choices", None)
             return
+        if field == "customer" and data.get("locked_invoice_id"):
+            if normalized(value or "") != normalized(data["customer"]):
+                raise InvalidFact("This receipt belongs to the selected invoice. Cancel to choose another.")
+            return
         key = mapping[field]
+        if field == "customer" and value != data.get("customer"):
+            for name in ("invoice_id", "customer_id", "choices", "choice_kind", "invoice_due_paise"):
+                data.pop(name, None)
+            if data["kind"] == "payment":
+                data.pop("service", None)
         if value is None:
             data.pop(key, None)
         elif field in ("billed", "material", "received"):
@@ -519,14 +570,6 @@ class Ledger:
                 data["service_original"] = value.strip()
                 if any(word in normalized(value) for word in ("wiring", "வயரிங்")):
                     data[key] = "Electrical wiring"
-            if field == "customer":
-                for candidate in (
-                    "customer_id",
-                    "invoice_id",
-                    "choices",
-                    "choice_kind",
-                ):
-                    data.pop(candidate, None)
 
     @staticmethod
     def validate_values(data):
@@ -543,6 +586,8 @@ class Ledger:
             raise DomainError(
                 "The receipt exceeds the bill. Please clarify the amounts."
             )
+        if paid is not None and incurred is None:
+            raise DomainError("Enter the incurred material cost before its paid amount.")
         if paid is not None and incurred is not None and paid > incurred:
             raise DomainError(
                 "Paid material cost exceeds the incurred cost. Please clarify it."
@@ -572,27 +617,24 @@ class Ledger:
             if len(matches) == 1:
                 data["customer_id"] = matches[0].id
         else:
-            invoices = [
-                i
-                for i in self.invoices(session, business)
-                if normalized(i["customer"]) == normalized(data["customer"])
-            ]
-            if data.get("invoice_id"):
-                invoices = [
-                    i for i in invoices if i["invoice_id"] == data["invoice_id"]
-                ]
+            invoices = self.invoices(session, business, customer_name=data["customer"],
+                                     invoice_id=data.get("invoice_id"))
+            data.pop("invoice_due_paise", None)
             if not invoices:
+                data.pop("choices", None)
                 return "I couldn't find an outstanding invoice for that customer. Please clarify the name."
             if len(invoices) > 1:
                 data["choices"] = [
                     {
                         "id": i["invoice_id"],
-                        "label": f"{i['customer']} · {i['service']} · {rupees(i['outstanding_paise'])}",
+                        "label": f"{self.invoice_label(i)} · {rupees(i['outstanding_paise'])}",
                     }
                     for i in invoices
                 ]
                 data["choice_kind"] = "invoice"
                 return "Which job is this payment for? Choose the displayed invoice number."
+            data.update(service=invoices[0]["service"], completed_date=invoices[0]["completed_date"],
+                        invoice_billed_paise=invoices[0]["billed_paise"])
             data["invoice_id"], data["invoice_due_paise"] = (
                 invoices[0]["invoice_id"],
                 invoices[0]["outstanding_paise"],
@@ -623,9 +665,9 @@ class Ledger:
         received = rupees(data.get("received_paise"))
         if data["kind"] == "payment":
             return (
-                f"{data['customer']}: {received} via {data['method']} for the selected invoice. Confirm to record this payment."
+                f"{self.invoice_label(data)}. Received {received} via {data['method']}. Remaining {rupees(totals(data)['outstanding_paise'])}. Confirm to record this payment."
                 if language != "ta-IN"
-                else f"{data['customer']}. {received} {data['method']} பணம் வந்தது. இந்த ரசீதைச் சேமிக்கலாமா?"
+                else f"{self.invoice_label(data)}. {received} {data['method']} பணம் வந்தது. இந்த ரசீதைச் சேமிக்கலாமா?"
             )
         cost = rupees(data.get("material_paise"))
         paid_cost = rupees(data.get("material_paid_paise"))
@@ -705,7 +747,7 @@ class Ledger:
             or draft.version != version
             or not token
             or not secrets.compare_digest(token, draft.summary_token or "")
-            or (draft.summary_expires or 0) < self.clock()
+            or (draft.summary_expires or 0) <= self.clock()
         ):
             raise DomainError(
                 "Please review and confirm the latest summary.",
@@ -801,7 +843,9 @@ class Ledger:
                 Payment.invoice_id == invoice.id, Payment.business_id == business
             )
         )
-        if data["received_paise"] > invoice.billed_paise - received:
+        current_due = invoice.billed_paise - received
+        if (data["received_paise"] > current_due or
+                (data["kind"] == "payment" and data.get("invoice_due_paise") != current_due)):
             raise DomainError(
                 "This invoice's balance changed. Review it again.",
                 "balance_conflict",

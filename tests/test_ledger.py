@@ -27,6 +27,7 @@ def turn(
     active = ledger.state(business, sid)["draft"]
     request = TurnRequest(
         text=text,
+        draft_id=active["id"] if active and version != 0 else None,
         turn_id=turn_id or str(uuid4()),
         expected_version=version
         if version is not None

@@ -22,7 +22,7 @@ from .database import Database
 from .domain import DomainError, Ledger
 from .models import AuthSession, Draft, Operation, Turn
 from .providers.client import Providers, ProviderError
-from .schemas import ConfirmRequest, TurnRequest, LoginRequest
+from .schemas import ConfirmRequest, TurnRequest, LoginRequest, ManualRequest, DraftTarget
 from .short_answers import interpret_short_answer, complete_explicit_amounts
 from .http_limits import BoundedJSON
 from .streams import ManagedStream
@@ -152,7 +152,7 @@ def create_app(settings=None, providers=None):
         )
         if replay:
             return with_speech(owner, replay)
-        context = await run_in_threadpool(ledger.context, owner.business_id, owner.id)
+        context = await run_in_threadpool(ledger.context, owner.business_id, owner.id, body)
         # No write occurs until a validated proposal reaches the deterministic engine.
         proposal = interpret_short_answer(
             body.text, context
@@ -332,16 +332,19 @@ def create_app(settings=None, providers=None):
         operation = ledger.confirm(owner.business_id, owner.id, draft_id, body)
         return {"operation": operation, **ledger.state(owner.business_id, owner.id)}
 
-    @app.post("/api/drafts/cancel")
-    def cancel(request: Request):
+    @app.post("/api/drafts/manual")
+    def manual(request: Request, body: ManualRequest):
         owner = auth(request, True)
-        cancelled = False
-        with db.session(write=True) as session:
-            draft = ledger.active(session, owner.business_id, owner.id)
-            if draft:
-                draft.state, draft.summary_token = "cancelled", None
-                cancelled = True
-        return {"cancelled": cancelled, **ledger.state(owner.business_id, owner.id)}
+        return with_speech(owner, ledger.manual(owner.business_id, owner.id, body))
+
+    @app.post("/api/drafts/cancel")
+    def cancel(request: Request, body: DraftTarget):
+        owner = auth(request, True)
+        return ledger.cancel(owner.business_id, owner.id, body)
+
+    @app.get("/api/invoices/{invoice_id}")
+    def invoice_detail(request: Request, invoice_id: str):
+        return ledger.detail(auth(request).business_id, invoice_id)
 
     @app.get("/api/operations/{key}")
     def operation(request: Request, key: str):
@@ -422,6 +425,7 @@ def create_app(settings=None, providers=None):
                 if event.get("type") == "begin":
                     header = TurnRequest(
                         text="voice",
+                        draft_id=event.get("draft_id"),
                         turn_id=event["turn_id"],
                         expected_version=event["expected_version"],
                         language=event["language"],

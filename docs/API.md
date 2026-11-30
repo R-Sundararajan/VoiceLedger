@@ -12,17 +12,21 @@ The machine-readable OpenAPI schema is available at `/openapi.json`; the endpoin
 | `GET /api/capabilities` | Selected provider and initialization/availability per stage; no secrets |
 | `POST /api/turns` | Text recovery through the same real interpreter and deterministic engine |
 | `POST /api/drafts/{id}/confirm` | Explicit manual recovery confirmation of a current version/token with idempotency key |
-| `POST /api/drafts/cancel` | Cancel current uncommitted card |
+| `POST /api/drafts/manual` | Review structured `fields` without inference. Supply an open `invoice_id` to begin a payment. Returns a draft and speech ID. |
+| `POST /api/drafts/cancel` | Cancel the matching `draft_id` and `expected_version` |
+| `GET /api/invoices/{id}` | Owner-scoped invoice, recorded receipts, methods, dates and remaining balance |
 | `GET /api/operations/{key}` | Reconcile a confirmation whose acknowledgement was lost |
 | `GET /api/speech/{id}` | Authorized, short-lived server-authored response as signed-16-bit little-endian 24 kHz mono PCM |
 | `WS /api/voice` | Authenticated browser audio session; validates origin, session and initial CSRF message |
 
-A text turn supplies `text`, `turn_id`, `expected_version`, `language` and the current `summary_token` when confirming. A response contains a validated draft, response text/kind, speech ID and any committed operation or dues result. Conflict responses require reviewing the updated state rather than blindly repeating a write with a new key.
+A text turn supplies `text`, `turn_id`, `draft_id`, `expected_version`, `language` and the current `summary_token` when confirming. A response contains a validated draft, response text/kind, speech ID and any committed operation or dues result. Conflict responses require reviewing the updated state rather than blindly repeating a write with a new key.
 
-The voice socket first accepts `{ "csrf_token": "..." }`, then sends `ready`. Each utterance begins with a `begin` message containing a fresh `turn_id`, current `expected_version`, `language` and summary token. Binary frames are **16 kHz mono signed-16-bit little-endian PCM**, resampled continuously from the actual browser AudioContext rate. `end` finalizes the utterance. The server returns processing status, a genuine final transcript, then a result or typed error. Recognition runs after utterance completion; transport streaming does not create synthetic partial transcripts.
+The voice socket first accepts `{ "csrf_token": "..." }`, then sends `ready`. Each utterance begins with a `begin` message containing a fresh `turn_id`, current `draft_id`, `expected_version`, `language` and summary token. Binary frames are **16 kHz mono signed-16-bit little-endian PCM**, resampled continuously from the actual browser AudioContext rate. `end` finalizes the utterance. The server returns processing status, a genuine final transcript, then a result or typed error. Recognition runs after utterance completion; transport streaming does not create synthetic partial transcripts.
 
 Pause capture during response playback. After playback and an echo guard, a new utterance may begin. Stop microphone tracks and close the socket on cancellation/navigation/backgrounding. On lost connection, fetch current state and reconcile an uncertain confirmation by its original operation key. Never automatically replay a stale confirmation.
 
 Amounts are integer paise, dates are local ISO dates and unknown values are null. Responses use `401/403` for authorization/origin failure, `409` for stale/conflicting writes, `422` for invalid facts and `503` for unavailable inference. Error bodies use a safe `code` and `message`; provider bodies/transcripts are not reflected in logs.
 
 Browser JSON bodies are limited to 32 KiB before parsing (`413` when exceeded). Audio is limited by `MAX_AUDIO_SECONDS`; individual turns are rate-limited per authenticated session. Confirmation tokens expire after five minutes. Speech response identifiers are session-bound and expire after five minutes.
+
+To begin a draft, send a null draft ID and version zero. Subsequent turns and structured edits require the exact ID and version returned by the server. Structured money inputs are decimal rupee strings. An omitted field is preserved, null clears it, and "0" explicitly records zero. A review never posts a receipt. Confirm its latest version and token to write the transaction.

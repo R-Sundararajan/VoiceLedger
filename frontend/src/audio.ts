@@ -6,7 +6,7 @@ export class VoiceAudio {
   node: AudioWorkletNode | ScriptProcessorNode | null = null;
   source: MediaStreamAudioSourceNode | null = null;
   muted = true;
-  abort: AbortController | null = null;
+  generation = 0;
   speakers: AudioBufferSourceNode[] = [];
   workletLoaded = false;
   drain: () => ArrayBuffer | null = () => null;
@@ -29,8 +29,11 @@ export class VoiceAudio {
       throw new Error(
         "Microphone access requires localhost or trusted HTTPS. Open a secure address to speak.",
       );
+    const generation = this.generation;
     await this.unlock();
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    if (generation !== this.generation)
+      throw new DOMException("Stopped", "AbortError");
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
         echoCancellation: true,
@@ -38,6 +41,11 @@ export class VoiceAudio {
         autoGainControl: true,
       },
     });
+    if (generation !== this.generation) {
+      stream.getTracks().forEach((track) => track.stop());
+      throw new DOMException("Stopped", "AbortError");
+    }
+    this.stream = stream;
     const context = this.context!,
       resampler = new PCMResampler(context.sampleRate);
     let pending = new Uint8Array(),
@@ -72,6 +80,8 @@ export class VoiceAudio {
     if (context.audioWorklet) {
       if (!this.workletLoaded) {
         await context.audioWorklet.addModule("/capture-worklet.js");
+        if (generation !== this.generation)
+          throw new DOMException("Stopped", "AbortError");
         this.workletLoaded = true;
       }
       const node = new AudioWorkletNode(context, "voiceledger-capture");
@@ -144,6 +154,13 @@ export class VoiceAudio {
         });
     } finally {
       reader.releaseLock();
+      for (const source of this.speakers) {
+        try {
+          source.stop();
+        } catch {
+          /* Source already ended. */
+        }
+      }
       this.speakers = [];
     }
   }
@@ -151,7 +168,7 @@ export class VoiceAudio {
   stop() {
     this.muted = true;
     this.drain = () => null;
-    this.abort?.abort();
+    this.generation += 1;
     this.speakers.forEach((source) => {
       try {
         source.stop();
@@ -166,5 +183,9 @@ export class VoiceAudio {
     this.stream = null;
     this.node = null;
     this.source = null;
+    if (this.context && this.context.state !== "closed")
+      void this.context.close().catch(() => {});
+    this.context = null;
+    this.workletLoaded = false;
   }
 }
