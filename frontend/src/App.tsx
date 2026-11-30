@@ -138,7 +138,7 @@ export default function App() {
     [phase, setPhase] = useState<Phase>("idle"),
     [language, setLanguage] = useState("ta-IN");
   const [text, setText] = useState(""),
-    [showText, setShowText] = useState(false),
+    [entry, setEntry] = useState<"manual" | "message" | null>(null),
     [error, setError] = useState(""),
     [transcript, setTranscript] = useState("");
   const [response, setResponse] = useState(""),
@@ -147,6 +147,7 @@ export default function App() {
     [latest, setLatest] = useState<Result | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [attempt, setAttempt] = useState<SaveAttempt | null>(readAttempt);
+  const messageField = useRef<HTMLTextAreaElement>(null);
   const mutation = useRef(false);
   const bootstrapRequest = useRef<Promise<Bootstrap> | null>(null);
   const audio = useRef(new VoiceAudio()),
@@ -288,7 +289,7 @@ export default function App() {
     boot?.integrations?.stt?.state === "missing_key" || missingInterpreterKey;
   const connected = boot !== null;
   useEffect(() => {
-    if (connected && missingVoiceInputKey) setShowText(true);
+    if (connected && missingVoiceInputKey) setEntry("manual");
   }, [connected, missingVoiceInputKey]);
 
   const inputReady = roleReady(boot, "stt") && roleReady(boot, "nlu");
@@ -298,6 +299,11 @@ export default function App() {
   const saved = savedInvoiceId
     ? records.find((r) => r.invoice_id === savedInvoiceId)
     : undefined;
+  function openMessage() {
+    stop();
+    setEntry("message");
+    setError("");
+  }
   const shown = draft?.data || saved;
   const due = draft ? draft.totals.outstanding_paise : saved?.outstanding_paise;
   function stop() {
@@ -418,7 +424,7 @@ export default function App() {
     setResponse(result.response_text);
     setLatest(result);
     if (result.response_kind === "summary" || result.operation)
-      setShowText(false);
+      setEntry(null);
     if (result.dues) {
       const wasSpeaking = active.current;
       stop();
@@ -491,11 +497,11 @@ export default function App() {
       setError(
         "Voice input needs speech recognition and the interpreter. Check their status above or use Type instead.",
       );
-      setShowText(true);
+      setEntry("manual");
       return;
     }
     if (mutation.current || working || attempt || !boot) return;
-    setShowText(false);
+    setEntry(null);
     const epoch = ++actionEpoch.current;
     setVoiceStep("Opening microphone");
     const device = new VoiceAudio();
@@ -633,7 +639,7 @@ export default function App() {
         return;
       }
       stop();
-      setShowText(true);
+      setEntry("manual");
       setError(
         (e as Error).name === "NotAllowedError"
           ? "Microphone permission was denied. Allow access in your browser settings, or use text recovery."
@@ -668,6 +674,7 @@ export default function App() {
       setText("");
       pendingTurn.current = null;
       await handleResult(result, epoch);
+      messageField.current?.focus();
     } catch (e) {
       if (epoch !== actionEpoch.current) return;
       setError((e as Error).message);
@@ -700,7 +707,7 @@ export default function App() {
     setDraft(null);
     setPhase("saved");
     setResponse("Saved to your ledger.");
-    setShowText(false);
+    setEntry(null);
     setLatest(null);
     setError("");
   }
@@ -777,9 +784,11 @@ export default function App() {
       setDetail(null);
       setTranscript("");
       setText("");
-      setShowText(
-        (!!invoice && !inputReady) ||
-          (!invoice && result.draft?.state !== "awaiting_confirmation"),
+      setEntry(
+        (invoice && !inputReady) ||
+          (!invoice && result.draft?.state !== "awaiting_confirmation")
+          ? "manual"
+          : null,
       );
       if (invoice && result.speech_id && roleReady(boot, "tts"))
         await speak(result);
@@ -807,7 +816,7 @@ export default function App() {
             ? "Session stopped. A submitted turn may still finish. Reopen Record to review it."
             : "Session stopped.",
       );
-      setShowText(false);
+      setEntry(null);
       setLatest(null);
       setTranscript("");
       setText("");
@@ -823,6 +832,8 @@ export default function App() {
   function navigate(next: string) {
     if (mutation.current) return;
     stop();
+    setEntry(null);
+    setText("");
     setTab(next);
     setDetail(null);
     setError("");
@@ -1062,9 +1073,9 @@ export default function App() {
                           ? "Check the details before you save."
                           : missingVoiceInputKey
                             ? `Voice AI unavailable. API key not set. ${
-                                showText
-                                  ? "Enter your job details below."
-                                  : "Choose Type instead to enter job details."
+                                entry
+                                  ? "Enter the details below."
+                                  : "Choose Type instead or Use Wispr Flow."
                               }`
                             : "Say who you worked for, what you did and what they paid."}
                     </p>
@@ -1128,17 +1139,26 @@ export default function App() {
                   )}
                   <div className="console-foot">
                     <button
-                      disabled={
-                        mutation.current || !!attempt || !boot
-                      }
-                      aria-expanded={showText}
+                      disabled={mutation.current || !!attempt || !boot}
+                      aria-expanded={entry === "manual"}
                       onClick={() => {
                         stop();
-                        setShowText(!showText);
+                        setEntry(entry === "manual" ? null : "manual");
                       }}
                     >
                       <Keyboard size={17} />{" "}
-                      {showText ? "Close entry" : "Type instead"}
+                      {entry === "manual" ? "Close entry" : "Type instead"}
+                    </button>
+                    <button
+                      disabled={blocked}
+                      aria-expanded={entry === "message"}
+                      onClick={() => {
+                        if (entry === "message") setEntry(null);
+                        else openMessage();
+                      }}
+                    >
+                      <AudioLines size={17} />
+                      {entry === "message" ? "Close dictation" : "Use Wispr Flow"}
                     </button>
                     {(active.current || phase === "speaking") && (
                       <button onClick={stop}>
@@ -1155,38 +1175,51 @@ export default function App() {
                     )}
                   </div>
                 </section>
-                {showText && (
-                  <section className="paper entry">
+                {entry && (
+                  <section className="paper entry" hidden={entry === "message" && !missingInterpreterKey}>
+                    {entry === "message" && missingInterpreterKey && (
+                      <p>Use your Wispr Flow shortcut in each field, then review the details.</p>
+                    )}
                     <ManualForm
                       key={`${draft?.id}-${draft?.version}`}
+                      focusFirst={entry === "message" && missingInterpreterKey}
                       data={draft?.data}
                       disabled={blocked}
                       onReview={(fields) => void manual(fields)}
                     />
-                    {!missingInterpreterKey && (
-                      <details>
-                        <summary>Type a conversation turn</summary>
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            void sendText();
-                          }}
-                        >
-                          <label>
-                            Message
-                            <textarea
-                              value={text}
-                              maxLength={2000}
-                              onChange={(e) => setText(e.target.value)}
-                            />
-                          </label>
-                          <button disabled={blocked || !text.trim()}>
-                            Send message
-                          </button>
-                        </form>
-                      </details>
+                    {entry === "manual" && !missingInterpreterKey && (
+                      <button onClick={openMessage} disabled={blocked}>
+                        Type a conversation turn
+                      </button>
                     )}
                   </section>
+                )}
+                {entry === "message" && !missingInterpreterKey && (
+                  <form className="paper entry dictation" onSubmit={(e) => {
+                    e.preventDefault();
+                    void sendText();
+                  }}>
+                    <label htmlFor="flow-message">Type or dictate a message</label>
+                    <p id="flow-help">
+                      Use your Wispr Flow shortcut or mobile dictation control.
+                      On Windows, hold Ctrl + Win while speaking, then release.
+                      Review the words before sending.
+                    </p>
+                    <textarea
+                      id="flow-message"
+                      ref={messageField}
+                      aria-describedby="flow-help"
+                      autoFocus
+                      dir="auto"
+                      lang={language}
+                      value={text}
+                      readOnly={blocked}
+                      maxLength={2000}
+                      placeholder={payment ? guide?.payment : draft ? guide?.correction : guide?.job}
+                      onChange={(e) => setText(e.target.value)}
+                    />
+                    <button disabled={blocked || !text.trim()}>Send message</button>
+                  </form>
                 )}
                 {(response || transcript) && (
                   <section className="paper reply" aria-live="polite">
@@ -1283,7 +1316,7 @@ export default function App() {
                     {i + 1}. {c.label}
                   </button>
                 ))}
-                {readyToConfirm && !showText ? (
+                {readyToConfirm && !entry ? (
                   <button
                     className="primary"
                     disabled={blocked}
@@ -1305,7 +1338,7 @@ export default function App() {
                     disabled={blocked}
                     onClick={() => {
                       stop();
-                      setShowText(true);
+                      setEntry("manual");
                     }}
                   >
                     Edit details

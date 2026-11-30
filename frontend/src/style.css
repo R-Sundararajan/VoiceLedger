@@ -483,6 +483,17 @@ dd,
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+.dictation {
+  display: grid;
+  gap: 10px;
+}
+.dictation p {
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.dictation button {
+  justify-self: start;
+}
 label {
   display: grid;
   gap: 5px;

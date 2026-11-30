@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -69,13 +69,19 @@ export type Fields = { [name: string]: string | null };
 export function ManualForm({
   data,
   disabled,
+  focusFirst,
   onReview,
 }: {
   data?: Data;
   disabled: boolean;
+  focusFirst?: boolean;
   onReview: (fields: Fields) => void;
 }) {
   const payment = data?.kind === "payment";
+  const firstField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focusFirst) firstField.current?.focus();
+  }, [focusFirst, payment]);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields: Fields = {};
@@ -89,6 +95,7 @@ export function ManualForm({
       {label}
       <input
         name={name}
+        ref={payment && name === "received" ? firstField : undefined}
         inputMode="decimal"
         pattern="[0-9]{1,8}(\.[0-9]{1,2})?"
         defaultValue={paise == null ? "" : String(paise / 100)}
@@ -112,6 +119,7 @@ export function ManualForm({
               <label>
                 Customer
                 <input
+                  ref={firstField}
                   name="customer"
                   maxLength={200}
                   defaultValue={data?.customer}

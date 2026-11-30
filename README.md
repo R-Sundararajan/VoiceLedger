@@ -17,6 +17,10 @@ VoiceLedger replaces scattered notebooks, memory and payment messages with a con
 
 Amounts use exact integer paise. The card separates billed revenue, receipts, incurred material cost, paid material cost, outstanding balance, job margin and net cash. Net cash remains unknown when material payment status is unknown. Ambiguous amounts, dates or invoice selections require clarification.
 
+### Dictate with Wispr Flow
+
+With Wispr Flow set up on your device, choose **Use Wispr Flow** on the Record screen or after selecting **Record payment** for an invoice. Use your configured Flow shortcut in the focused field (Windows default **Ctrl + Win**). For example, say “I repaired a fan for Meena. The bill was five hundred rupees. She paid two hundred in cash.” Release the shortcut, check the inserted words, then select **Send message**. Review the resulting card before confirming. Flow handles the recording and VoiceLedger receives the submitted text. You can also dictate into the individual fields under **Type instead**. [Wispr Flow dictation guide](https://docs.wisprflow.ai/articles/6409258247-starting-your-first-dictation)
+
 ## Run with Docker
 
 Install Docker Engine/Desktop with Compose, then run:
