@@ -16,6 +16,7 @@ VoiceLedger downloads model files into private persistent storage; weights are n
 | PyTorch / NumPy | [PyTorch](https://github.com/pytorch/pytorch), BSD-style; [NumPy](https://github.com/numpy/numpy), BSD-3-Clause |
 | React / Vite / TypeScript / Lucide | [React](https://github.com/facebook/react), [Vite](https://github.com/vitejs/vite), [TypeScript](https://github.com/microsoft/TypeScript), [Lucide](https://github.com/lucide-icons/lucide); MIT / MIT / Apache-2.0 / ISC |
 | FastAPI / Pydantic / SQLAlchemy / Alembic | Respective upstream projects under MIT licenses; SQLite is public domain |
+| PostgreSQL driver | [Psycopg 3](https://www.psycopg.org/psycopg3/), LGPL-3.0. Used by the hosted application. |
 | Optional Sarvam service | [Sarvam documentation](https://docs.sarvam.ai/), proprietary service terms and usage billing apply only when explicitly selected |
 | Tamil number spellout | [Unicode CLDR Tamil rules](https://github.com/unicode-org/cldr/blob/main/common/rbnf/ta.xml), Unicode License v3; cardinal forms adapted for speech preprocessing |
 

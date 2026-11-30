@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: voiceledger-demo
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    autoDeployTrigger: checksPass
+    healthCheckPath: /health/ready
+    envVars:
+      - key: APP_MODE
+        value: hosted
+      - key: DATABASE_URL
+        sync: false
+      - key: OWNER_ACCESS_TOKEN
+        generateValue: true
+      - key: STT_PROVIDER
+        value: sarvam
+      - key: NLU_PROVIDER
+        value: sarvam
+      - key: TTS_PROVIDER
+        value: sarvam

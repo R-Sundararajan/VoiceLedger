@@ -1,11 +1,22 @@
 name: Test application
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
   pull_request:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-bookworm
+        env:
+          POSTGRES_USER: voiceledger_test
+          POSTGRES_PASSWORD: ci-only-test-password
+          POSTGRES_DB: voiceledger_test
+        ports: [5432/tcp]
+        options: >-
+          --health-cmd "pg_isready -U voiceledger_test -d voiceledger_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,5 +29,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: pip install -r backend/requirements-dev.txt
       - run: python -m pytest tests -q
+        env:
+          VOICELEDGER_TEST_DATABASE_URL: postgresql://voiceledger_test:ci-only-test-password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/voiceledger_test?sslmode=disable
       - run: npm ci && npm test && npm run build
         working-directory: frontend

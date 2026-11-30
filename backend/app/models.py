@@ -46,9 +46,8 @@ class Invoice(Base):
     job_id = Column(String, ForeignKey("jobs.id"), unique=True, nullable=False)
     billed_paise = Column(Integer, nullable=False)
     __table_args__ = (
-        CheckConstraint(
-            "typeof(billed_paise)='integer' AND billed_paise>=0 AND billed_paise<=1000000000"
-        ),
+        CheckConstraint("billed_paise>=0 AND billed_paise<=1000000000"),
+        CheckConstraint("typeof(billed_paise)='integer'").ddl_if(dialect="sqlite"),
     )
 
 
@@ -60,9 +59,13 @@ class Expense(Base):
     incurred_paise = Column(Integer, nullable=False)
     paid_paise = Column(Integer, nullable=True)
     __table_args__ = (
-        CheckConstraint("typeof(incurred_paise)='integer' AND incurred_paise>=0"),
+        CheckConstraint("incurred_paise>=0"),
         CheckConstraint(
-            "paid_paise IS NULL OR (typeof(paid_paise)='integer' AND paid_paise>=0 AND paid_paise<=incurred_paise)"
+            "paid_paise IS NULL OR (paid_paise>=0 AND paid_paise<=incurred_paise)"
+        ),
+        CheckConstraint("typeof(incurred_paise)='integer'").ddl_if(dialect="sqlite"),
+        CheckConstraint("paid_paise IS NULL OR typeof(paid_paise)='integer'").ddl_if(
+            dialect="sqlite"
         ),
     )
 
@@ -76,7 +79,8 @@ class Payment(Base):
     method = Column(String, nullable=False)
     recorded_at = Column(Integer, nullable=False)
     __table_args__ = (
-        CheckConstraint("typeof(amount_paise)='integer' AND amount_paise>0"),
+        CheckConstraint("amount_paise>0"),
+        CheckConstraint("typeof(amount_paise)='integer'").ddl_if(dialect="sqlite"),
     )
 
 

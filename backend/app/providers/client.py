@@ -22,48 +22,57 @@ class Providers:
 
     def client(self, provider):
         # Private inference traffic should go directly to the configured worker.
-        return httpx.AsyncClient(timeout=self.settings.provider_timeout_seconds, trust_env=provider != "local")
+        return httpx.AsyncClient(
+            timeout=self.settings.provider_timeout_seconds,
+            trust_env=provider != "local",
+        )
 
     def headers(self):
-        if not self.settings.sarvam_api_key:
+        key = self.settings.sarvam_api_key.strip()
+        if not key:
             raise ProviderError(
-                "Optional Sarvam integration: key not set.", "missing_key"
+                "Voice AI unavailable. API key not set. Use structured entry.",
+                "missing_key",
             )
-        return {"api-subscription-key": self.settings.sarvam_api_key}
+        return {"api-subscription-key": key}
 
     async def capabilities(self):
-        local = {"state": "unavailable", "roles": {}}
-        try:
-            async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
-                response = await client.get(self.settings.inference_url + "/status")
-                response.raise_for_status()
-                local = response.json()
-        except (httpx.HTTPError, ValueError):
-            pass
+        providers = {
+            role: getattr(self.settings, f"{role}_provider")
+            for role in ("stt", "nlu", "tts")
+        }
+        local = {"state": "disabled", "roles": {}}
+        if "local" in providers.values():
+            local["state"] = "unavailable"
+            try:
+                async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+                    response = await client.get(self.settings.inference_url + "/status")
+                    response.raise_for_status()
+                    local = response.json()
+            except (httpx.HTTPError, ValueError):
+                pass
         result = {}
-        for role, field in (
-            ("stt", "stt_provider"),
-            ("nlu", "nlu_provider"),
-            ("tts", "tts_provider"),
-        ):
-            provider = getattr(self.settings, field)
+        for role, provider in providers.items():
             result[role] = {
                 "provider": provider,
                 **(
                     local.get("roles", {}).get(role, {"state": local["state"]})
                     if provider == "local"
                     else {
-                        "state": "configured"
-                        if self.settings.sarvam_api_key
-                        else "missing_key"
+                        "state": "missing_key"
+                        if self.settings.missing_sarvam_key(role)
+                        else "configured"
                     }
                 ),
             }
         return {"integrations": result, "local": local}
 
     async def transcribe(self, pcm: bytes, language: str):
-        async with self.client(self.settings.stt_provider) as client:
-            if self.settings.stt_provider == "local":
+        provider = self.settings.stt_provider
+        local = provider == "local"
+        headers = None if local else self.headers()
+        async with self.client(provider) as client:
+            if local:
                 response = await client.post(
                     self.settings.inference_url + "/transcribe",
                     content=pcm,
@@ -79,7 +88,7 @@ class Providers:
                     wav.writeframes(pcm)
                 response = await client.post(
                     "https://api.sarvam.ai/speech-to-text",
-                    headers=self.headers(),
+                    headers=headers,
                     data={
                         "model": self.settings.sarvam_stt_model,
                         "mode": self.settings.sarvam_stt_mode,
@@ -88,7 +97,9 @@ class Providers:
                     files={"file": ("utterance.wav", output.getvalue(), "audio/wav")},
                 )
             if not response.is_success:
-                raise ProviderError("Speech recognition failed. Check voice services and try again.")
+                raise ProviderError(
+                    "Speech recognition failed. Check voice services and try again."
+                )
             text = response.json().get("transcript", "").strip()
             if not text:
                 raise ProviderError(
@@ -99,8 +110,11 @@ class Providers:
 
     async def interpret(self, text: str, context: dict, language: str):
         body = {"text": text, "context": context, "language": language}
-        async with self.client(self.settings.nlu_provider) as client:
-            if self.settings.nlu_provider == "local":
+        provider = self.settings.nlu_provider
+        local = provider == "local"
+        headers = None if local else self.headers()
+        async with self.client(provider) as client:
+            if local:
                 response = await client.post(
                     self.settings.inference_url + "/interpret", json=body
                 )
@@ -115,7 +129,7 @@ class Providers:
                 return Proposal.model_validate(response.json())
             response = await client.post(
                 "https://api.sarvam.ai/v1/chat/completions",
-                headers=self.headers(),
+                headers=headers,
                 json={
                     "model": self.settings.sarvam_nlu_model,
                     "messages": [
@@ -144,8 +158,10 @@ class Providers:
             )
 
     async def speech(self, text, language):
-        async with self.client(self.settings.tts_provider) as client:
-            local = self.settings.tts_provider == "local"
+        provider = self.settings.tts_provider
+        local = provider == "local"
+        headers = None if local else self.headers()
+        async with self.client(provider) as client:
             url = (
                 self.settings.inference_url + "/speech"
                 if local
@@ -164,7 +180,7 @@ class Providers:
                 }
             )
             async with client.stream(
-                "POST", url, json=body, headers={} if local else self.headers()
+                "POST", url, json=body, headers=headers
             ) as response:
                 if not response.is_success:
                     raise ProviderError("Speech synthesis is unavailable.")

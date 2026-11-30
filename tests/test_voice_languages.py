@@ -10,7 +10,7 @@ from backend.app.main import create_app
 from backend.app.normalization import InvalidFact, money, positive_confirmation
 from backend.app.short_answers import interpret_short_answer
 from backend.app.voice_languages import GUIDES, InputLanguage, reply_language
-from test_api import UnavailableModels
+from conftest import UnavailableModels
 
 
 class TranscriptFixture(UnavailableModels):

@@ -5,7 +5,7 @@ The machine-readable OpenAPI schema is available at `/openapi.json`; the endpoin
 | Endpoint | Behavior |
 | --- | --- |
 | `GET /health/live` | Process liveness |
-| `GET /health/ready` | Storage readiness, independent of inference |
+| `GET /health/ready` | Readiness after storage initialization, independent of inference. Hosted probes allow PostgreSQL compute to sleep. |
 | `GET /api/bootstrap` | Local owner session or hosted sign-in requirement; card, records, capabilities and CSRF token |
 | `POST /api/login` | Hosted owner-token sign-in; token remains server-configured/private |
 | `GET /api/state` | Current session's active draft and this business's records/dues |
@@ -30,5 +30,7 @@ Amounts are integer paise, dates are local ISO dates and unknown values are null
 Browser JSON bodies are limited to 32 KiB before parsing (`413` when exceeded). Audio is limited by `MAX_AUDIO_SECONDS`; individual turns are rate-limited per authenticated session. Confirmation tokens expire after five minutes. Speech response identifiers are session-bound and expire after five minutes.
 
 To begin a draft, send a null draft ID and version zero. Subsequent turns and structured edits require the exact ID and version returned by the server. Structured money inputs are decimal rupee strings. An omitted field is preserved, null clears it, and "0" explicitly records zero. A review never posts a receipt. Confirm its latest version and token to write the transaction.
+
+When a selected Sarvam stage lacks its API key, capabilities report `missing_key` for that stage. A missing speech synthesis key yields `speech_id: null` on text responses. Structured review, confirmation and invoice queries operate independently of inference.
 
 If the browser cannot open the voice WebSocket, the client captures one bounded utterance and submits the same PCM format to `POST /api/transcriptions?language=hi-IN`. This endpoint requires a session, matching origin and CSRF token, and an `application/octet-stream` body. It returns the transcript only. The client submits the transcript through the version-bound turn endpoint. The bootstrap response includes available input locales and the command guide for each.

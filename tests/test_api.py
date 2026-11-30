@@ -4,33 +4,6 @@ from backend.app.config import Settings
 from backend.app.main import create_app
 
 
-class UnavailableModels:
-    async def capabilities(self):
-        return {
-            "integrations": {
-                key: {"provider": "local", "state": "initializing"}
-                for key in ("stt", "nlu", "tts")
-            },
-            "local": {"state": "initializing"},
-        }
-
-    async def interpret(self, *args):
-        from backend.app.providers.client import ProviderError
-
-        raise ProviderError()
-
-
-@pytest.fixture
-def client(tmp_path):
-    app = create_app(
-        Settings(database_path=str(tmp_path / "app.sqlite3")), UnavailableModels()
-    )
-    with TestClient(
-        app, base_url="http://localhost", client=("127.0.0.1", 50000)
-    ) as client:
-        yield client
-
-
 def test_storage_ready_without_models_or_keys(client):
     assert client.get("/health/ready").status_code == 200
     bootstrap = client.get("/api/bootstrap")
@@ -74,14 +47,16 @@ def test_missing_auth_or_csrf_and_spoofed_owner_are_rejected(client):
     assert response.status_code == 422
 
 
-def test_hosted_mode_never_defaults_to_unauthenticated_owner(tmp_path):
+def test_hosted_mode_never_defaults_to_unauthenticated_owner(database_options):
     app = create_app(
         Settings(
-            database_path=str(tmp_path / "hosted.sqlite3"),
+            **database_options,
             app_mode="hosted",
             public_origin="https://ledger.example",
+            stt_provider="sarvam",
+            nlu_provider="sarvam",
+            tts_provider="sarvam",
         ),
-        UnavailableModels(),
     )
     with TestClient(
         app, base_url="https://ledger.example", client=("10.0.0.2", 5000)
@@ -98,10 +73,8 @@ def test_hosted_mode_never_defaults_to_unauthenticated_owner(tmp_path):
         )
 
 
-def test_local_mode_rejects_remote_clients(tmp_path):
-    app = create_app(
-        Settings(database_path=str(tmp_path / "remote.sqlite3")), UnavailableModels()
-    )
+def test_local_mode_rejects_remote_clients(database_options):
+    app = create_app(Settings(**database_options))
     with TestClient(
         app, base_url="http://localhost", client=("192.168.1.2", 5000)
     ) as client:

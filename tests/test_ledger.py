@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from datetime import date
 from uuid import uuid4
 import pytest
@@ -212,9 +213,20 @@ def test_two_payment_drafts_cannot_overpay_same_invoice(ledger):
         )["draft"]
 
     a, b = prepare("payer-a"), prepare("payer-b")
-    manual_confirm(ledger, a, sid="payer-a")
-    with pytest.raises(DomainError):
-        manual_confirm(ledger, b, sid="payer-b")
+    start = Barrier(2)
+
+    def confirm(target):
+        sid, draft = target
+        start.wait(timeout=5)
+        try:
+            return manual_confirm(ledger, draft, sid=sid)["outstanding_paise"]
+        except DomainError as exc:
+            assert exc.code == "balance_conflict"
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(executor.map(confirm, [("payer-a", a), ("payer-b", b)]))
+    assert outcomes.count(0) == outcomes.count(None) == 1
     assert count(ledger, Payment) == 2
 
 
