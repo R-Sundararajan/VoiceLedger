@@ -475,8 +475,7 @@ dd,
 .reply,
 .model-panel,
 .notice,
-.error,
-.login {
+.error {
   margin: 14px 0;
 }
 .fields {
@@ -594,9 +593,10 @@ summary {
 .model-panel strong {
   text-align: right;
 }
-.login {
-  display: grid;
-  gap: 10px;
+.demo-notice {
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin: 12px 0 0;
 }
 @media (max-width: 760px) {
   .mast-inner,

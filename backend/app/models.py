@@ -14,7 +14,7 @@ class Base(DeclarativeBase):
     pass
 
 
-class AuthSession(Base):
+class BrowserSession(Base):
     __tablename__ = "auth_sessions"
     id = Column(String, primary_key=True)
     business_id = Column(String, nullable=False)

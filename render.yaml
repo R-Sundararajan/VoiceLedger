@@ -13,8 +13,6 @@ services:
         value: hosted
       - key: DATABASE_URL
         sync: false
-      - key: OWNER_ACCESS_TOKEN
-        generateValue: true
       - key: STT_PROVIDER
         value: sarvam
       - key: NLU_PROVIDER

@@ -15,7 +15,6 @@ class Settings:
     database_path: str = ".local/voiceledger.sqlite3"
     database_url: str = ""
     app_mode: str = "local"
-    owner_access_token: str = ""
     public_origin: str = ""
     local_proxy_network: str = ""
     inference_url: str = "http://127.0.0.1:8001"

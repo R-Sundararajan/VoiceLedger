@@ -1,23 +1,22 @@
 # Application API
 
-The machine-readable OpenAPI schema is available at `/openapi.json`; the endpoint guide below needs no external scripts. Browser requests use an HttpOnly session cookie. Mutations additionally require a matching `Origin` and `X-CSRF-Token` returned by bootstrap/login. Business identity is server-controlled; no request accepts an owner/business override.
+The machine-readable OpenAPI schema is available at `/openapi.json`. Bootstrap automatically issues an HttpOnly, SameSite=Strict browser session cookie, with Secure set in hosted mode. Mutations require a matching `Origin` and the bootstrap response's `csrf_token` in `X-CSRF-Token`. The server selects the ledger. Hosted visitors share its confirmed records, and each browser session has its own draft and confirmation recovery.
 
 | Endpoint | Behavior |
 | --- | --- |
 | `GET /health/live` | Process liveness |
 | `GET /health/ready` | Readiness after storage initialization, independent of inference. Hosted probes allow PostgreSQL compute to sleep. |
-| `GET /api/bootstrap` | Local owner session or hosted sign-in requirement; card, records, capabilities and CSRF token |
-| `POST /api/login` | Hosted owner-token sign-in; token remains server-configured/private |
+| `GET /api/bootstrap` | Establish or resume a browser session and return card, records, capabilities and CSRF token |
 | `GET /api/state` | Current session's active draft and this business's records/dues |
 | `GET /api/capabilities` | Selected provider and initialization/availability per stage; no secrets |
 | `POST /api/turns` | Text recovery through the same real interpreter and deterministic engine |
 | `POST /api/drafts/{id}/confirm` | Explicit manual recovery confirmation of a current version/token with idempotency key |
 | `POST /api/drafts/manual` | Review structured `fields` without inference. Supply an open `invoice_id` to begin a payment. Returns a draft and speech ID. |
 | `POST /api/drafts/cancel` | Cancel the matching `draft_id` and `expected_version` |
-| `GET /api/invoices/{id}` | Owner-scoped invoice, recorded receipts, methods, dates and remaining balance |
+| `GET /api/invoices/{id}` | Ledger invoice, recorded receipts, methods, dates and remaining balance |
 | `GET /api/operations/{key}` | Reconcile a confirmation whose acknowledgement was lost |
 | `GET /api/speech/{id}` | Authorized, short-lived server-authored response as signed-16-bit little-endian 24 kHz mono PCM |
-| `WS /api/voice` | Authenticated browser audio session; validates origin, session and initial CSRF message |
+| `WS /api/voice` | Browser audio session with origin, session and initial CSRF validation |
 
 A text turn supplies `text`, `turn_id`, `draft_id`, `expected_version`, `language` and the current `summary_token` when confirming. A response contains a validated draft, response text/kind, speech ID and any committed operation or dues result. Conflict responses require reviewing the updated state rather than blindly repeating a write with a new key.
 
@@ -27,7 +26,7 @@ Pause capture during response playback. After playback and an echo guard, a new 
 
 Amounts are integer paise, dates are local ISO dates and unknown values are null. Responses use `401/403` for authorization/origin failure, `409` for stale/conflicting writes, `422` for invalid facts and `503` for unavailable inference. Error bodies use a safe `code` and `message`; provider bodies/transcripts are not reflected in logs.
 
-Browser JSON bodies are limited to 32 KiB before parsing (`413` when exceeded). Audio is limited by `MAX_AUDIO_SECONDS`; individual turns are rate-limited per authenticated session. Confirmation tokens expire after five minutes. Speech response identifiers are session-bound and expire after five minutes.
+Browser JSON bodies are limited to 32 KiB before parsing (`413` when exceeded). Audio is limited by `MAX_AUDIO_SECONDS`. Bootstrap and socket openings have per-address rate limits. Ledger mutations and inference requests also have per-address and per-session limits. Confirmation tokens expire after five minutes. Speech response identifiers are session-bound and expire after five minutes.
 
 To begin a draft, send a null draft ID and version zero. Subsequent turns and structured edits require the exact ID and version returned by the server. Structured money inputs are decimal rupee strings. An omitted field is preserved, null clears it, and "0" explicitly records zero. A review never posts a receipt. Confirm its latest version and token to write the transaction.
 

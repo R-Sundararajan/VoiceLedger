@@ -65,8 +65,7 @@ function roleReady(boot: Bootstrap | null, role: string) {
   );
 }
 type Bootstrap = {
-  authenticated: boolean;
-  login_required?: boolean;
+  public_demo: boolean;
   csrf_token?: string;
   draft: Draft | null;
   records: Record[];
@@ -144,7 +143,6 @@ export default function App() {
     [transcript, setTranscript] = useState("");
   const [response, setResponse] = useState(""),
     [showModels, setShowModels] = useState(false),
-    [token, setToken] = useState(""),
     [level, setLevel] = useState(0),
     [latest, setLatest] = useState<Result | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
@@ -233,7 +231,7 @@ export default function App() {
     const poll = setInterval(async () => {
       const current = state.current.boot;
       if (
-        !current?.authenticated ||
+        !current ||
         document.hidden ||
         !Object.values(current.integrations).some((i) => i.provider === "local")
       )
@@ -242,7 +240,7 @@ export default function App() {
         const data = await request("/api/capabilities");
         setBoot((old) => (old ? { ...old, ...data } : old));
       } catch {
-        /* Initial sign-in or reconnection will recover. */
+        /* Bootstrap or reconnection can recover. */
       }
     }, 6000);
     return () => {
@@ -288,14 +286,15 @@ export default function App() {
     boot?.integrations?.nlu?.state === "missing_key";
   const missingVoiceInputKey =
     boot?.integrations?.stt?.state === "missing_key" || missingInterpreterKey;
+  const connected = boot !== null;
   useEffect(() => {
-    if (boot?.authenticated && missingVoiceInputKey) setShowText(true);
-  }, [boot?.authenticated, missingVoiceInputKey]);
+    if (connected && missingVoiceInputKey) setShowText(true);
+  }, [connected, missingVoiceInputKey]);
 
   const inputReady = roleReady(boot, "stt") && roleReady(boot, "nlu");
   const guide = boot?.voice_languages?.[language];
   const working = ["processing", "speaking", "saving"].includes(phase);
-  const blocked = working || !!attempt || !boot?.authenticated;
+  const blocked = working || !!attempt || !boot;
   const saved = savedInvoiceId
     ? records.find((r) => r.invoice_id === savedInvoiceId)
     : undefined;
@@ -495,7 +494,7 @@ export default function App() {
       setShowText(true);
       return;
     }
-    if (mutation.current || working || attempt || !boot?.authenticated) return;
+    if (mutation.current || working || attempt || !boot) return;
     setShowText(false);
     const epoch = ++actionEpoch.current;
     setVoiceStep("Opening microphone");
@@ -755,7 +754,7 @@ export default function App() {
     }
   }
   async function manual(fields: Fields, invoice?: Invoice) {
-    if (mutation.current || attempt || !boot?.authenticated) return;
+    if (mutation.current || attempt || !boot) return;
     if (invoice && draft) {
       stop();
       setTab("speak");
@@ -827,7 +826,7 @@ export default function App() {
     setTab(next);
     setDetail(null);
     setError("");
-    if (boot?.authenticated)
+    if (boot)
       void refresh().catch(() => setError("Reconnect to refresh your ledger."));
   }
   async function openInvoice(invoice: Invoice) {
@@ -924,31 +923,10 @@ export default function App() {
             ))}
           </section>
         )}
-        {boot?.login_required && !boot.authenticated && (
-          <form
-            className="paper login"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                await request("/api/login", { token });
-                setToken("");
-                await bootstrap();
-              } catch (e) {
-                setError((e as Error).message);
-              }
-            }}
-          >
-            <label>
-              Owner access token
-              <input
-                type="password"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                autoComplete="current-password"
-              />
-            </label>
-            <button>Sign in</button>
-          </form>
+        {boot?.public_demo && (
+          <p className="demo-notice">
+            Public demo workspace. Please use fictional information.
+          </p>
         )}
         <div className="page-title">
           <div>
@@ -1084,11 +1062,9 @@ export default function App() {
                           ? "Check the details before you save."
                           : missingVoiceInputKey
                             ? `Voice AI unavailable. API key not set. ${
-                                !boot?.authenticated
-                                  ? "Sign in to record a job."
-                                  : showText
-                                    ? "Enter your job details below."
-                                    : "Choose Type instead to enter job details."
+                                showText
+                                  ? "Enter your job details below."
+                                  : "Choose Type instead to enter job details."
                               }`
                             : "Say who you worked for, what you did and what they paid."}
                     </p>
@@ -1153,7 +1129,7 @@ export default function App() {
                   <div className="console-foot">
                     <button
                       disabled={
-                        mutation.current || !!attempt || !boot?.authenticated
+                        mutation.current || !!attempt || !boot
                       }
                       aria-expanded={showText}
                       onClick={() => {
@@ -1375,11 +1351,7 @@ export default function App() {
                   <span>
                     <strong>{name}</strong>
                     <small>
-                      {boot?.authenticated
-                        ? count + " " + unit
-                        : boot?.login_required
-                          ? "Sign in to view"
-                          : "Loading ledger"}
+                      {boot ? count + " " + unit : "Loading ledger"}
                     </small>
                   </span>
                   <ArrowRight size={19} />

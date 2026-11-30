@@ -54,7 +54,7 @@ This builds a larger CUDA-enabled inference image. Driver/container compatibilit
 
 ## Hosted demo
 
-The app-only image serves the same interface on Render with PostgreSQL for the ledger. Sign in with the demo owner's token to create, edit, confirm and settle records through structured forms. Voice services display **API key not set** until the operator enables Sarvam. The hosted image contains the web application and PostgreSQL driver. [Render and Neon setup](docs/RENDER.md)
+The app-only image serves the same interface on Render with PostgreSQL for the ledger. Visitors can immediately create, review, confirm and settle records through structured forms. Saved records are shared across the public demo. Use fictional information. Voice services display **API key not set** until the operator enables Sarvam. [Render and Neon setup](docs/RENDER.md)
 
 ## Configuration and network access
 
@@ -62,7 +62,7 @@ Every supported variable is documented with safe defaults in [`.env.example`](.e
 
 The default selects local STT, interpretation and TTS. To explicitly select a managed enhancement, set the relevant `STT_PROVIDER`, `NLU_PROVIDER` or `TTS_PROVIDER` to `sarvam` and configure `SARVAM_API_KEY` privately. Missing optional keys affect only explicitly selected cloud capabilities. There is no automatic provider switching. If using cloud for every stage, `AUTO_INITIALIZE_MODELS=false` skips local initialization. Sarvam model/voice identifiers and subscription terms must match your account.
 
-The default published port binds to loopback and is intended for one local owner. Phone/LAN/public access requires a trusted HTTPS reverse proxy, `APP_MODE=hosted`, a strong private `OWNER_ACCESS_TOKEN` and matching `PUBLIC_ORIGIN`. Hosted mode requires owner sign-in and rejects untrusted origins. Keep the inference service private. See [deployment](docs/DEPLOYMENT.md).
+The default published port binds to loopback for local use. Public demonstration access requires a trusted HTTPS reverse proxy, `APP_MODE=hosted` and a matching HTTPS origin. Use a dedicated demo database with fictional records. Keep the inference service private. [Deployment guide](docs/DEPLOYMENT.md)
 
 Microphone access requires localhost or trusted HTTPS; a phone opening a laptop's plain HTTP LAN address is insufficient. Initial permission and browser audio-playback rules apply. Backgrounding the app pauses the microphone. Cloud providers require internet; a locally cached pipeline still requires a connection between browser and server.
 

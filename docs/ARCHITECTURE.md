@@ -4,7 +4,7 @@ VoiceLedger is a modular monolith with a React browser client, FastAPI applicati
 
 ```mermaid
 flowchart LR
-  Browser[Browser microphone and job card] --> API[Authenticated FastAPI]
+  Browser[Browser microphone and job card] --> API[FastAPI]
   API --> STT[Local multilingual STT]
   STT --> Interpreter[Strict structured interpretation]
   Interpreter --> Domain[Deterministic reducer and validation]
@@ -28,6 +28,6 @@ SQLite begins write transactions with `BEGIN IMMEDIATE`. PostgreSQL uses a trans
 
 The hosted app starts after database migrations and serves the manual workflow with blank AI credentials. Capability checks contact the model worker only when a local provider is selected. A missing synthesis key yields a text response with no speech ID. [Hosted setup](RENDER.md)
 
-Voice sessions are half-duplex: capture, finalize, interpret, speak and safely resume. Prominent stop/cancel and text recovery remain available. Network hosting requires authenticated sessions, origin checks and trusted HTTPS. Credentials stay server-side; raw audio is transient and transcripts are excluded from normal logs.
+Voice sessions are half-duplex, with capture, interpretation, playback and safe resumption. Prominent stop/cancel and text recovery remain available. The hosted demo uses trusted HTTPS and automatically issues browser sessions for private drafts and CSRF protection on a shared public ledger. Credentials stay server-side. Raw audio is transient and transcripts are excluded from normal logs.
 
-The browser continuously resamples its actual capture rate to 16 kHz signed PCM, then sends bounded chunks over an authenticated WebSocket. Utterance completion triggers real recognition; the interface shows final transcripts rather than fabricated partial output. The server streams 24 kHz synthesized PCM for Web Audio playback. Listening resumes only after playback and an echo guard.
+The browser continuously resamples its actual capture rate to 16 kHz signed PCM, then sends bounded chunks over a session-bound WebSocket. Utterance completion triggers real recognition and the interface displays final transcripts. The server streams 24 kHz synthesized PCM for Web Audio playback. Listening resumes after playback and an echo guard.

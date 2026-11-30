@@ -76,10 +76,6 @@ class ConfirmRequest(StrictModel):
     idempotency_key: str = Field(min_length=8, max_length=100)
 
 
-class LoginRequest(StrictModel):
-    token: str = Field(max_length=200)
-
-
 INTERPRETER_SYSTEM = """You interpret natural speech for an Indian service worker's job ledger.
 Understand the selected Indian input language and code-switching with English. Preserve names, service descriptions, amounts and methods verbatim in the original script.
 Return only JSON matching the supplied schema. You propose facts, never compute money.

@@ -10,19 +10,18 @@ First build needs public package/image downloads. First model initialization ano
 
 The default model files use approximately 6.3 GB. Allow at least 20 GB of free CPU deployment storage, including images and temporary build/download files; the optional CUDA toolchain needs substantially more (40 GB or more of build headroom is advisable). Interrupted downloads are retried on worker restart and verified before activation. Container cache locations for Hugging Face, PyTorch and other runtime files are under `/models/cache` on the same persistent model volume.
 
-For hosted access, place the app behind a trusted HTTPS reverse proxy and configure:
+For public demonstration access, use a dedicated ledger containing fictional records. Place the app behind a trusted HTTPS reverse proxy and configure the hosted origin.
 
 ```dotenv
 APP_MODE=hosted
 PUBLIC_ORIGIN=https://ledger.your-domain.example
-OWNER_ACCESS_TOKEN=
 ```
 
-Set the token privately to a strong random value. The blank placeholder intentionally cannot sign in. Forward WebSockets and the original Host/Origin headers; keep the app/inference network private. The default app port is loopback-bound, suitable for a reverse proxy on the same host. A containerized proxy can reach `app:8000` on the Compose network. Never expose the inference port to the internet.
+Any visitor can view confirmed records and post transactions to the demo ledger. Forward WebSockets and the original Host/Origin headers. The default app port is loopback-bound, suitable for a reverse proxy on the same host. A containerized proxy can reach `app:8000` on the Compose network. Keep the inference port private.
 
 An HTTPS proxy and DNS/certificate setup are deployment prerequisites for phone access. A self-signed browser warning is not a substitute for a trusted certificate. Phone browsers need microphone permission and a user gesture to unlock playback. The application stops listening when backgrounded; reconnect and review the current card after interruption.
 
-`LOCAL_PROXY_NETWORK` trusts the private bridge address range only for local-mode requests whose Host is localhost/loopback. Compose supplies it for Docker Desktop/Linux NAT; native local runs leave it empty. It is not a substitute for hosted authentication. Use hosted mode for network clients.
+`LOCAL_PROXY_NETWORK` trusts the private bridge address range only for local-mode requests whose Host is localhost/loopback. Compose supplies it for Docker Desktop/Linux NAT. Native local runs leave it empty. Use hosted mode with the dedicated demo ledger for network clients.
 
 `KEEP_MODELS_LOADED=auto` uses available/cgroup memory to choose resident or sequential loading. Sequential mode preserves model quality while reducing concurrent memory, with additional loading latency. `true` forces residency and needs adequate RAM/VRAM; `false` releases models between stages. The worker serializes inference so simultaneous sessions cannot oversubscribe it. GPU acceleration is opt-in through `compose.gpu.yml`; its CUDA build is larger and requires host driver/container support.
 

@@ -15,10 +15,10 @@ Use a modular monolith with React/TypeScript/Vite, FastAPI/Pydantic and SQLAlche
 - Require unambiguous positive confirmation of the latest version-bound summary. Corrections invalidate confirmation. Negated, stale, ambiguous or cancelled commands cannot save.
 - Commit records, audit and idempotency results atomically. Reject a replay with different payload, two keys committing one draft and concurrent overpayment.
 - Keep equivalent write serialization and compatibility with existing database revisions on both engines. Exercise financial and authorization changes on SQLite and PostgreSQL.
-- Resolve duplicate customer/invoice names explicitly. Server sessions determine ownership; enforce it on every API/WebSocket/audio operation.
+- Resolve duplicate customer/invoice names explicitly. Bind drafts, operation recovery and audio to the browser session. The server selects the shared ledger.
 - Later payments settle existing invoices. A reported UPI receipt neither transfers funds nor independently verifies a payment.
 - Keep secrets server-side. Never commit environment secrets, recordings, customer data or private benchmarks. Do not retain raw audio or log transcripts by default.
-- Local mode is loopback-only, single owner. Network hosting needs authenticated sessions, trusted HTTPS, origin/CSRF checks and bounded requests/audio. Missing hosted authentication must lock protected operations.
+- Local mode is loopback-only. Hosted mode is a shared public showcase with a dedicated fictional-data ledger. Require trusted HTTPS, automatic browser sessions, origin/CSRF checks and bounded requests/audio.
 
 ## Voice, operation and tests
 

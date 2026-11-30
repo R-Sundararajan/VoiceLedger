@@ -1,4 +1,4 @@
-import secrets
+from contextlib import closing
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -20,7 +20,6 @@ def test_hosted_manual_entry_without_inference(database_options, monkeypatch):
         **database_options,
         app_mode="hosted",
         public_origin=origin,
-        owner_access_token=secrets.token_urlsafe(32),
         stt_provider="sarvam",
         nlu_provider="sarvam",
         tts_provider="sarvam",
@@ -37,8 +36,24 @@ def test_hosted_manual_entry_without_inference(database_options, monkeypatch):
             with monkeypatch.context() as readiness:
                 readiness.setattr(app.state.db, "session", unexpected_health_session)
                 assert client.get("/health/ready").json() == {"status": "ready"}
-        boot = client.get("/api/bootstrap").json()
-        assert boot["login_required"] and not boot["authenticated"]
+        for headers in (
+            {"Origin": "https://other.example"},
+            {"Sec-Fetch-Site": "cross-site"},
+        ):
+            rejected = client.get("/api/bootstrap", headers=headers)
+            assert rejected.status_code == 403
+            assert "set-cookie" not in rejected.headers
+        opening = client.get("/api/bootstrap")
+        assert opening.status_code == 200
+        assert all(
+            flag in opening.headers["set-cookie"].lower()
+            for flag in ("httponly", "secure", "samesite=strict")
+        )
+        boot = opening.json()
+        assert boot["public_demo"]
+        reopened = client.get("/api/bootstrap")
+        assert reopened.json()["csrf_token"] == boot["csrf_token"]
+        assert "set-cookie" not in reopened.headers
         assert boot["local"]["state"] == "disabled"
         assert {
             role: state["state"] for role, state in boot["integrations"].items()
@@ -47,30 +62,8 @@ def test_hosted_manual_entry_without_inference(database_options, monkeypatch):
             "nlu": "missing_key",
             "tts": "missing_key",
         }
-        assert client.get("/api/state").status_code == 401
-        assert (
-            client.post(
-                "/api/drafts/manual", json={"expected_version": 0, "fields": {}}
-            ).status_code
-            == 401
-        )
-        assert (
-            client.post(
-                "/api/login", headers={"Origin": origin}, json={"token": "தமிழ்"}
-            ).status_code
-            == 401
-        )
-        login = client.post(
-            "/api/login",
-            json={"token": settings.owner_access_token},
-            headers={"Origin": origin},
-        )
-        assert login.status_code == 200
-        assert all(
-            flag in login.headers["set-cookie"].lower()
-            for flag in ("httponly", "secure", "samesite=strict")
-        )
-        headers = {"Origin": origin, "X-CSRF-Token": login.json()["csrf_token"]}
+        assert client.get("/api/state").status_code == 200
+        headers = {"Origin": origin, "X-CSRF-Token": boot["csrf_token"]}
         assert client.get("/api/capabilities").json()["local"]["state"] == "disabled"
 
         with client.websocket_connect(
@@ -122,19 +115,69 @@ def test_hosted_manual_entry_without_inference(database_options, monkeypatch):
         assert reviewed["speech_id"] is None
         assert client.get("/api/state").json()["records"] == []
         draft = reviewed["draft"]
-        confirmed = client.post(
-            f"/api/drafts/{draft['id']}/confirm",
-            headers=headers,
-            json={
-                "expected_version": draft["version"],
-                "summary_token": draft["summary_token"],
-                "idempotency_key": str(uuid4()),
-            },
-        )
-        assert confirmed.status_code == 200, confirmed.text
-        assert confirmed.json()["operation"]["outstanding_paise"] == 30050
-        settings.owner_access_token = ""
-        assert client.get("/api/state").status_code == 401
+        confirm_path = f"/api/drafts/{draft['id']}/confirm"
+        body = {
+            "expected_version": draft["version"],
+            "summary_token": draft["summary_token"],
+            "idempotency_key": str(uuid4()),
+        }
+        with closing(TestClient(app, base_url=origin)) as visitor:
+            fresh = visitor.get("/api/bootstrap").json()
+            assert fresh["public_demo"] and fresh["draft"] is None
+            visitor_headers = {"Origin": origin, "X-CSRF-Token": fresh["csrf_token"]}
+            assert (
+                visitor.post(confirm_path, headers=headers, json=body).status_code
+                == 403
+            )
+            assert (
+                visitor.post(
+                    confirm_path, headers=visitor_headers, json=body
+                ).status_code
+                == 404
+            )
+            confirmed = client.post(confirm_path, headers=headers, json=body)
+            assert confirmed.status_code == 200, confirmed.text
+            operation = confirmed.json()["operation"]
+            assert operation["outstanding_paise"] == 30050
+            invoice = operation["invoice_id"]
+            assert visitor.get(f"/api/invoices/{invoice}").status_code == 200
+            assert (
+                visitor.get(f"/api/operations/{body['idempotency_key']}").status_code
+                == 404
+            )
+            payment = visitor.post(
+                "/api/drafts/manual",
+                headers=visitor_headers,
+                json={
+                    "expected_version": 0,
+                    "invoice_id": invoice,
+                    "fields": {"received": "300.50", "method": "upi"},
+                },
+            )
+            assert payment.status_code == 200, payment.text
+            receipt = payment.json()["draft"]
+            saved = visitor.post(
+                f"/api/drafts/{receipt['id']}/confirm",
+                headers=visitor_headers,
+                json={
+                    "expected_version": receipt["version"],
+                    "summary_token": receipt["summary_token"],
+                    "idempotency_key": str(uuid4()),
+                },
+            )
+            assert saved.status_code == 200, saved.text
+            detail = client.get(f"/api/invoices/{invoice}").json()
+            assert detail["outstanding_paise"] == 0
+            assert sorted(p["amount_paise"] for p in detail["payments"]) == [
+                30050,
+                50000,
+            ]
+
+        settings.sarvam_api_key = "server-only-test-value"
+        configured = client.get("/api/bootstrap")
+        assert configured.status_code == 200
+        assert configured.json()["integrations"]["stt"]["state"] == "configured"
+        assert settings.sarvam_api_key not in configured.text
 
 
 def test_render_external_origin_is_used_only_as_fallback(monkeypatch):
@@ -144,3 +187,8 @@ def test_render_external_origin_is_used_only_as_fallback(monkeypatch):
     assert Settings.from_env().public_origin == "https://demo.onrender.com"
     monkeypatch.setenv("PUBLIC_ORIGIN", "https://ledger.example")
     assert Settings.from_env().public_origin == "https://ledger.example"
+
+
+def test_legacy_owner_setting_is_ignored(monkeypatch):
+    monkeypatch.setenv("OWNER_ACCESS_TOKEN", "previous-render-setting")
+    assert "owner_access_token" not in vars(Settings.from_env())

@@ -7,7 +7,6 @@ services:
       - "127.0.0.1:${APP_PORT:-8000}:8000"
     environment:
       APP_MODE: ${APP_MODE:-local}
-      OWNER_ACCESS_TOKEN: ${OWNER_ACCESS_TOKEN:-}
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       LOCAL_PROXY_NETWORK: ${LOCAL_PROXY_NETWORK:-172.16.0.0/12}
       DATABASE_PATH: /data/voiceledger.sqlite3
