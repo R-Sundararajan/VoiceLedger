@@ -1,6 +1,8 @@
-# Deployment and storage
+# Local Docker deployment and storage
 
 `docker compose up` starts an application container and a private local-inference container. The app can serve its main screen and storage health while model initialization is running or unavailable. No `.env` file is required.
+
+For the separate model-free deployment with Render and PostgreSQL, see [Hosted setup](RENDER.md).
 
 First build needs public package/image downloads. First model initialization anonymously downloads the fixed revisions in the model manifest, validates large-file SHA-256 checksums and caches verification markers. The cache survives container restarts. An initialization failure is explicit; correct network/storage access and restart the inference service to retry. Do not mount untrusted model caches.
 

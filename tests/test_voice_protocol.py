@@ -31,11 +31,9 @@ class TestInference:
         )
 
 
-def test_authenticated_pcm_socket_produces_only_unconfirmed_draft(tmp_path):
+def test_authenticated_pcm_socket_produces_only_unconfirmed_draft(database_options):
     inference = TestInference()
-    app = create_app(
-        Settings(database_path=str(tmp_path / "socket.sqlite3")), inference
-    )
+    app = create_app(Settings(**database_options), inference)
     with TestClient(
         app, base_url="http://localhost", client=("127.0.0.1", 5000)
     ) as client:

@@ -1,6 +1,6 @@
 # Architecture
 
-VoiceLedger is a modular monolith: a React browser client, FastAPI application and transactional SQLite database. Local inference supplies multilingual speech recognition, strict contextual interpretation and natural speech synthesis. Optional cloud adapters implement the same narrow interfaces; they cannot control financial records.
+VoiceLedger is a modular monolith with a React browser client, FastAPI application and transactional storage. The full local configuration uses SQLite and a private model worker. The lightweight hosted configuration uses PostgreSQL and optional cloud providers. Both configurations share the same ledger logic and structured entry forms.
 
 ```mermaid
 flowchart LR
@@ -9,7 +9,7 @@ flowchart LR
   STT --> Interpreter[Strict structured interpretation]
   Interpreter --> Domain[Deterministic reducer and validation]
   Domain --> Confirmation[Version-bound confirmation]
-  Confirmation --> DB[(Persistent SQLite)]
+  Confirmation --> DB[(SQLite or PostgreSQL)]
   Domain --> TTS[Localized facts and local synthesis]
   TTS --> Browser
 ```
@@ -23,6 +23,10 @@ The selected pipeline uses Faster-Whisper large-v3-turbo with Silero speech filt
 Speech-only preprocessing expands Tamil currency amounts, paise and resolved dates into words. It changes pronunciation text, while database amounts remain exact integer paise and the visible card retains numeric formatting.
 
 Model output proposes facts and intent. Application code resolves customers/invoices, normalizes dates and amounts, computes integer-paise totals and controls confirmation. Tentative transcripts never alter authoritative state. Corrections invalidate the previous summary. Confirmed transactions atomically write connected records, audit and replay identity. A later receipt settles a selected existing invoice rather than creating a new job.
+
+SQLite begins write transactions with `BEGIN IMMEDIATE`. PostgreSQL uses a transaction-scoped advisory lock shared by every ledger writer. The lock covers draft creation, version and replay checks, and the invoice-balance read before inserting a receipt. Existing uniqueness constraints provide an additional check on duplicate writes. Alembic uses the same revision sequence on both engines. PostgreSQL's integer columns replace the SQLite-specific type predicates, with the amount bounds intact.
+
+The hosted app starts after database migrations and serves the manual workflow with blank AI credentials. Capability checks contact the model worker only when a local provider is selected. A missing synthesis key yields a text response with no speech ID. [Hosted setup](RENDER.md)
 
 Voice sessions are half-duplex: capture, finalize, interpret, speak and safely resume. Prominent stop/cancel and text recovery remain available. Network hosting requires authenticated sessions, origin checks and trusted HTTPS. Credentials stay server-side; raw audio is transient and transcripts are excluded from normal logs.
 

@@ -13,7 +13,7 @@ VoiceLedger replaces scattered notebooks, memory and payment messages with a con
 - Review and explicitly confirm the latest card. Only then are financial records committed.
 - Ask who owes money and record a later payment against an existing invoice.
 - View saved jobs, outstanding dues and collection dates. Full settlement resolves the in-app reminder.
-- Use text recovery and manual confirmation when microphone or audio access is unavailable.
+- Use structured entry for jobs and invoice-specific receipts when AI or a microphone is unavailable. Review and confirm before saving.
 
 Amounts use exact integer paise. The card separates billed revenue, receipts, incurred material cost, paid material cost, outstanding balance, job margin and net cash. Net cash remains unknown when material payment status is unknown. Ambiguous amounts, dates or invoice selections require clarification.
 
@@ -52,6 +52,10 @@ docker compose -f compose.yml -f compose.gpu.yml up --build
 
 This builds a larger CUDA-enabled inference image. Driver/container compatibility must be checked on the deployment host.
 
+## Hosted demo
+
+The app-only image serves the same interface on Render with PostgreSQL for the ledger. Sign in with the demo owner's token to create, edit, confirm and settle records through structured forms. Voice services display **API key not set** until the operator enables Sarvam. The hosted image contains the web application and PostgreSQL driver. [Render and Neon setup](docs/RENDER.md)
+
 ## Configuration and network access
 
 Every supported variable is documented with safe defaults in [`.env.example`](.env.example). Copy it to `.env` only when changing configuration. Keep it private.
@@ -70,7 +74,7 @@ React/TypeScript/Vite renders the mobile interface; FastAPI serves it and the AP
 - Qwen3 4B Instruct 2507 for contextual, strictly validated JSON interpretation, plus conservative deterministic short-answer handling.
 - Svara TTS with SNAC decoding for actual local speech, streamed as 24 kHz PCM to browser playback.
 
-SQLite, SQLAlchemy and Alembic provide persistent transactional storage. A deterministic reducer owns drafts, amounts and invoice resolution. Version-bound confirmation, scoped authorization, atomic commits and idempotency protect financial writes. Models never execute SQL or authoritatively calculate balances. See [architecture](docs/ARCHITECTURE.md), [API](docs/API.md) and [data contracts](docs/CONTRACTS.md).
+SQLAlchemy and Alembic provide transactional storage in local SQLite or hosted PostgreSQL. A deterministic reducer owns drafts, amounts and invoice resolution. Version-bound confirmation, scoped authorization, atomic commits and idempotency protect financial writes. Models never execute SQL or authoritatively calculate balances. See [architecture](docs/ARCHITECTURE.md), [API](docs/API.md) and [data contracts](docs/CONTRACTS.md).
 
 ## Operating limits
 
@@ -83,5 +87,7 @@ Raw microphone recordings are not retained. Financial facts persist in the datab
 ## Development
 
 Use Python 3.11 and Node 24. Install `backend/requirements-dev.txt`, then run `python -m pytest tests -q`. In `frontend/`, run `npm ci`, `npm test` and `npm run build`. Run the API with `python -m uvicorn backend.app.main:app`; the native inference entry point is `backend.app.inference:app` and additionally requires `backend/requirements-inference.txt` plus a compatible PyTorch installation. Docker is the reproducible default.
+
+Set `VOICELEDGER_TEST_DATABASE_URL` to a dedicated disposable PostgreSQL database to run the storage-backed tests on both engines. The suite creates and removes schemas for its cases. Use separate credentials from any deployed ledger.
 
 Third-party models and runtimes retain their licenses and attribution requirements. **Built with Llama.** See [acknowledgements](THIRD_PARTY.md), the [pinned model manifest](backend/app/providers/model_files.json) and [contribution guidance](CONTRIBUTING.md).

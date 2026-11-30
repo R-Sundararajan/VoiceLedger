@@ -12,6 +12,7 @@ def flag(name: str, default: bool) -> bool:
 @dataclass
 class Settings:
     database_path: str = ".local/voiceledger.sqlite3"
+    database_url: str = ""
     app_mode: str = "local"
     owner_access_token: str = ""
     public_origin: str = ""
@@ -32,6 +33,12 @@ class Settings:
     vad_silence_ms: int = 800
     session_ttl_hours: int = 12
 
+    def missing_sarvam_key(self, role: str) -> bool:
+        return (
+            getattr(self, f"{role}_provider") == "sarvam"
+            and not self.sarvam_api_key.strip()
+        )
+
     @classmethod
     def from_env(cls):
         values = {}
@@ -40,6 +47,8 @@ class Settings:
             if raw is not None:
                 values[name] = int(raw) if isinstance(field.default, int) else raw
         settings = cls(**values)
+        if settings.app_mode == "hosted" and not settings.public_origin:
+            settings.public_origin = os.getenv("RENDER_EXTERNAL_URL", "")
         if settings.app_mode not in ("local", "hosted"):
             raise ValueError("APP_MODE must be local or hosted")
         if any(

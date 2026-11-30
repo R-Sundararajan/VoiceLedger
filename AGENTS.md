@@ -6,7 +6,7 @@ Inspect the repository, branch, Git status and existing code before editing. Pre
 
 VoiceLedger is a voice-first job-to-payment assistant for Indian service professionals. Prioritize natural conversation, concise spoken clarification, contextual correction, one final confirmation and later settlement of existing invoices. Text is an accessibility/recovery path. Avoid inventory, ERP, payment execution and generic chatbot scope.
 
-Use a modular monolith: React/TypeScript/Vite, FastAPI/Pydantic, SQLAlchemy/Alembic and persistent SQLite. The default STT, contextual interpreter and natural speech synthesis run locally without credentials. Public ungated weights initialize automatically into persistent caches. Cloud providers are explicit optional selections, never automatic prerequisites or silent fallbacks. Mobile browsers are thin clients; do not require client-side models or a particular GPU.
+Use a modular monolith with React/TypeScript/Vite, FastAPI/Pydantic and SQLAlchemy/Alembic. Local Docker uses persistent SQLite and a separate inference worker. The app-only hosted image uses PostgreSQL and supports structured manual entry with optional cloud AI. Public ungated weights initialize automatically into persistent local caches. Cloud providers are explicit optional selections. Mobile browsers are thin clients.
 
 ## Integrity and security
 
@@ -14,6 +14,7 @@ Use a modular monolith: React/TypeScript/Vite, FastAPI/Pydantic, SQLAlchemy/Alem
 - Store integer paise, INR and Asia/Kolkata defaults. Unknown differs from explicit zero. Billed revenue, receipts, incurred costs and paid costs are distinct.
 - Require unambiguous positive confirmation of the latest version-bound summary. Corrections invalidate confirmation. Negated, stale, ambiguous or cancelled commands cannot save.
 - Commit records, audit and idempotency results atomically. Reject a replay with different payload, two keys committing one draft and concurrent overpayment.
+- Keep equivalent write serialization and compatibility with existing database revisions on both engines. Exercise financial and authorization changes on SQLite and PostgreSQL.
 - Resolve duplicate customer/invoice names explicitly. Server sessions determine ownership; enforce it on every API/WebSocket/audio operation.
 - Later payments settle existing invoices. A reported UPI receipt neither transfers funds nor independently verifies a payment.
 - Keep secrets server-side. Never commit environment secrets, recordings, customer data or private benchmarks. Do not retain raw audio or log transcripts by default.

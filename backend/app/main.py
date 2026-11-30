@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from sqlalchemy import select, delete
+from sqlalchemy.exc import OperationalError, TimeoutError as DatabaseTimeout
 from starlette.concurrency import run_in_threadpool
 import httpx
 from .config import Settings
@@ -22,7 +23,13 @@ from .database import Database
 from .domain import DomainError, Ledger
 from .models import AuthSession, Draft, Operation, Turn
 from .providers.client import Providers, ProviderError
-from .schemas import ConfirmRequest, TurnRequest, LoginRequest, ManualRequest, DraftTarget
+from .schemas import (
+    ConfirmRequest,
+    TurnRequest,
+    LoginRequest,
+    ManualRequest,
+    DraftTarget,
+)
 from .short_answers import interpret_short_answer, complete_explicit_amounts
 from .http_limits import BoundedJSON
 from .streams import ManagedStream
@@ -30,7 +37,7 @@ from .streams import ManagedStream
 
 def create_app(settings=None, providers=None):
     settings = settings or Settings.from_env()
-    db = Database(settings.database_path)
+    db = Database(settings.database_path, settings.database_url)
     ledger = Ledger(db)
     inference = providers or Providers(settings)
     messages = {}
@@ -38,16 +45,20 @@ def create_app(settings=None, providers=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        db.migrate()
-        with db.session(write=True) as session:
-            session.execute(
-                delete(AuthSession).where(AuthSession.expires_at < int(time.time()))
-            )
-            session.execute(
-                delete(Turn).where(Turn.created_at < int(time.time()) - 86400)
-            )
-        yield
-        db.engine.dispose()
+        try:
+            db.migrate()
+            with db.session(write=True) as session:
+                session.execute(
+                    delete(AuthSession).where(AuthSession.expires_at < int(time.time()))
+                )
+                session.execute(
+                    delete(Turn).where(Turn.created_at < int(time.time()) - 86400)
+                )
+            app.state.storage_ready = True
+            yield
+        finally:
+            app.state.storage_ready = False
+            db.engine.dispose()
 
     app = FastAPI(
         title="VoiceLedger",
@@ -58,6 +69,7 @@ def create_app(settings=None, providers=None):
     )
     app.add_middleware(BoundedJSON)
     app.state.db, app.state.ledger = db, ledger
+    app.state.storage_ready = False
 
     def check_network(connection):
         host = connection.client.host if connection.client else ""
@@ -103,6 +115,10 @@ def create_app(settings=None, providers=None):
     def auth(connection, mutation=False):
         check_network(connection)
         raw = connection.cookies.get("voiceledger_session", "")
+        if not raw or (
+            settings.app_mode == "hosted" and not settings.owner_access_token.strip()
+        ):
+            raise DomainError("Sign in to continue.", "unauthorized", 401)
         digest = hashlib.sha256(raw.encode()).hexdigest()
         with db.session() as session:
             owner = session.get(AuthSession, digest)
@@ -131,6 +147,8 @@ def create_app(settings=None, providers=None):
         window.append(now)
 
     def with_speech(owner, result):
+        if settings.missing_sarvam_key("tts"):
+            return {**result, "speech_id": None}
         now = time.time()
         for key in list(messages):
             if messages[key][3] < now - 300:
@@ -152,7 +170,9 @@ def create_app(settings=None, providers=None):
         )
         if replay:
             return with_speech(owner, replay)
-        context = await run_in_threadpool(ledger.context, owner.business_id, owner.id, body)
+        context = await run_in_threadpool(
+            ledger.context, owner.business_id, owner.id, body
+        )
         # No write occurs until a validated proposal reaches the deterministic engine.
         proposal = interpret_short_answer(
             body.text, context
@@ -186,6 +206,17 @@ def create_app(settings=None, providers=None):
     async def provider_error(request, error):
         return JSONResponse(
             {"code": error.code, "message": error.message}, status_code=error.status
+        )
+
+    @app.exception_handler(OperationalError)
+    @app.exception_handler(DatabaseTimeout)
+    async def database_error(request, error):
+        return JSONResponse(
+            {
+                "code": "storage_unavailable",
+                "message": "Ledger storage is temporarily unavailable. Retry the same request.",
+            },
+            status_code=503,
         )
 
     @app.exception_handler(httpx.HTTPError)
@@ -224,8 +255,13 @@ def create_app(settings=None, providers=None):
 
     @app.get("/health/ready")
     def ready():
-        with db.session() as session:
-            session.connection().exec_driver_sql("SELECT 1")
+        if not app.state.storage_ready:
+            return JSONResponse({"status": "initializing"}, status_code=503)
+        # Startup already verified PostgreSQL. Frequent platform probes must
+        # allow hosted compute to sleep and leave connection checks to ledger requests.
+        if not db.postgres:
+            with db.session() as session:
+                session.connection().exec_driver_sql("SELECT 1")
         return {"status": "ready"}
 
     @app.get("/api/bootstrap")
@@ -292,8 +328,10 @@ def create_app(settings=None, providers=None):
         check_network(request)
         if (
             not origin_ok(request)
-            or not settings.owner_access_token
-            or not secrets.compare_digest(body.token, settings.owner_access_token)
+            or not settings.owner_access_token.strip()
+            or not secrets.compare_digest(
+                body.token.encode(), settings.owner_access_token.encode()
+            )
         ):
             raise DomainError(
                 "Unable to sign in. Check the owner token and trusted origin.",
@@ -365,6 +403,10 @@ def create_app(settings=None, providers=None):
     @app.get("/api/speech/{speech_id}")
     async def speech(request: Request, speech_id: str):
         owner = auth(request)
+        if settings.missing_sarvam_key("tts"):
+            raise ProviderError(
+                "Speech playback unavailable. API key not set.", "missing_key"
+            )
         message = messages.get(speech_id)
         if not message or message[0] != owner.id or message[3] < time.time() - 300:
             raise DomainError(
@@ -392,6 +434,16 @@ def create_app(settings=None, providers=None):
         try:
             hello = await socket.receive_json()
             if not secrets.compare_digest(str(hello.get("csrf_token", "")), owner.csrf):
+                await socket.close(code=1008)
+                return
+            if settings.missing_sarvam_key("stt"):
+                await socket.send_json(
+                    {
+                        "type": "error",
+                        "code": "missing_key",
+                        "message": "Speech recognition unavailable. API key not set. Use structured entry.",
+                    }
+                )
                 await socket.close(code=1008)
                 return
             await socket.send_json({"type": "ready"})

@@ -69,7 +69,7 @@ type Result = {
   response_text: string;
   response_kind: string;
   language: string;
-  speech_id: string;
+  speech_id: string | null;
 };
 type Phase =
   | "idle"
@@ -97,6 +97,14 @@ function readAttempt(): SaveAttempt | null {
 function target(draft: Draft | null) {
   return { draft_id: draft?.id ?? null, expected_version: draft?.version ?? 0 };
 }
+const integrationLabels: { [state: string]: string } = {
+  ready: "Ready",
+  configured: "Configured",
+  initializing: "Initializing",
+  unavailable: "Unavailable",
+  missing_key: "API key not set",
+  disabled: "Disabled",
+};
 export default function App() {
   const [boot, setBoot] = useState<Bootstrap | null>(null),
     [draft, setDraft] = useState<Draft | null>(null);
@@ -145,11 +153,13 @@ export default function App() {
           }
         : undefined,
     );
-    const data = await result.json();
-    if (!result.ok)
+    const data = await result.json().catch(() => null);
+    if (!result.ok || data === null)
       throw Object.assign(
-        new Error(data.message || "Unable to complete the request."),
-        { status: result.status, code: data.code },
+        new Error(
+          data?.message || "The app could not respond. Try again shortly.",
+        ),
+        { status: result.status, code: data?.code },
       );
     return data;
   }
@@ -190,6 +200,13 @@ export default function App() {
   useEffect(() => {
     void bootstrap();
     const poll = setInterval(async () => {
+      const current = state.current.boot;
+      if (
+        !current?.authenticated ||
+        document.hidden ||
+        !Object.values(current.integrations).some((i) => i.provider === "local")
+      )
+        return;
       try {
         const data = await request("/api/capabilities");
         setBoot((old) => (old ? { ...old, ...data } : old));
@@ -235,6 +252,15 @@ export default function App() {
       window.removeEventListener("offline", offline);
     };
   }, []);
+
+  const missingVoiceKey = Object.values(boot?.integrations || {}).some(
+    (i) => i.state === "missing_key",
+  );
+  const missingInterpreterKey =
+    boot?.integrations?.nlu?.state === "missing_key";
+  useEffect(() => {
+    if (boot?.authenticated && missingVoiceKey) setShowText(true);
+  }, [boot?.authenticated, missingVoiceKey]);
 
   const allReady =
     boot &&
@@ -339,6 +365,11 @@ export default function App() {
     await speak(result, epoch);
   }
   async function speak(result: Result, epoch = actionEpoch.current) {
+    if (!result.speech_id) {
+      stop();
+      setPhase(result.operation ? "saved" : "idle");
+      return;
+    }
     setPhase("speaking");
     audio.current.muted = true;
     try {
@@ -355,8 +386,12 @@ export default function App() {
     } catch (e) {
       if (epoch === actionEpoch.current && (e as Error).name !== "AbortError") {
         stop();
-        setPhase("error");
-        setError((e as Error).message);
+        setPhase(result.operation ? "saved" : "idle");
+        setError(
+          result.operation
+            ? "Saved to your ledger. Speech playback is unavailable."
+            : (e as Error).message,
+        );
       }
     }
   }
@@ -748,7 +783,9 @@ export default function App() {
                 </span>
                 <strong>
                   {boot?.integrations?.[role]?.provider} ·{" "}
-                  {boot?.integrations?.[role]?.state || "Connecting"}
+                  {integrationLabels[boot?.integrations?.[role]?.state || ""] ||
+                    boot?.integrations?.[role]?.state ||
+                    "Connecting"}
                 </strong>
               </p>
             ))}
@@ -862,7 +899,8 @@ export default function App() {
                         }
                         onClick={() => void start()}
                         disabled={
-                          (!active.current && blocked) || phase === "speaking"
+                          (!active.current && (blocked || missingVoiceKey)) ||
+                          phase === "speaking"
                         }
                       >
                         {phase === "listening" ? (
@@ -887,7 +925,9 @@ export default function App() {
                               ? "Review your draft"
                               : payment
                                 ? "Record this receipt"
-                                : "Tap to speak"}
+                                : missingVoiceKey
+                                  ? "Enter job details"
+                                  : "Tap to speak"}
                     </h2>
                     <p>
                       {payment
@@ -896,7 +936,9 @@ export default function App() {
                             .join(" · ")
                         : readyToConfirm
                           ? "Check the details before you save."
-                          : "Say who you worked for, what you did and what they paid."}
+                          : missingVoiceKey
+                            ? "Voice AI unavailable. API key not set. Use Type instead to enter job details."
+                            : "Say who you worked for, what you did and what they paid."}
                     </p>
                   </div>
                   <div className="console-foot">
@@ -934,27 +976,29 @@ export default function App() {
                       disabled={blocked}
                       onReview={(fields) => void manual(fields)}
                     />
-                    <details>
-                      <summary>Type a conversation turn</summary>
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void sendText();
-                        }}
-                      >
-                        <label>
-                          Message
-                          <textarea
-                            value={text}
-                            maxLength={2000}
-                            onChange={(e) => setText(e.target.value)}
-                          />
-                        </label>
-                        <button disabled={blocked || !text.trim()}>
-                          Send message
-                        </button>
-                      </form>
-                    </details>
+                    {!missingInterpreterKey && (
+                      <details>
+                        <summary>Type a conversation turn</summary>
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            void sendText();
+                          }}
+                        >
+                          <label>
+                            Message
+                            <textarea
+                              value={text}
+                              maxLength={2000}
+                              onChange={(e) => setText(e.target.value)}
+                            />
+                          </label>
+                          <button disabled={blocked || !text.trim()}>
+                            Send message
+                          </button>
+                        </form>
+                      </details>
+                    )}
                   </section>
                 )}
                 {(response || transcript) && (
@@ -965,7 +1009,7 @@ export default function App() {
                       </p>
                     )}
                     {response && <p>{response}</p>}
-                    {latest && (
+                    {latest?.speech_id && (
                       <button
                         disabled={
                           blocked ||

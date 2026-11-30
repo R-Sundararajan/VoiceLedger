@@ -4,7 +4,6 @@ import pytest
 from sqlalchemy import event
 from backend.app.domain import DomainError, totals
 from backend.app.schemas import ManualRequest
-from test_api import client
 
 
 def test_manual_job_correction_reload_and_selected_invoice(client):
